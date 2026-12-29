@@ -55,6 +55,9 @@ export function reviewReasons(item: Item): string[] {
     if (!decision?.label) reasons.push('Rating dropped. Choose a label.')
   } else if (!decision) {
     if (hasNewNoteAtSameRating(item)) reasons.push('Rating unchanged, but the note describes something new.')
+    if (item.moveOut.status === 'inspected' && item.moveIn.rating === null && item.moveOut.note?.trim()) {
+      reasons.push('No move-in rating to compare with. Check what the move-out note describes.')
+    }
     if (item.moveOut.rating === 1) reasons.push('Rated unsafe.')
   }
   // A decision only covers photo conflicts the manager had on screen.

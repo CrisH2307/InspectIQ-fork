@@ -94,6 +94,18 @@ describe('review reasons', () => {
     expect(reviewReasons({ ...item(5, 2), decision: decided('damage') })).toEqual([])
   })
 
+  it('asks for a look when an item cannot be compared but its move-out note says something', () => {
+    const walls = item(null, 3, 'Not checked, boxes in the way', 'Three dents and a long scratch')
+    expect(reviewReasons(walls)).toEqual(['No move-in rating to compare with. Check what the move-out note describes.'])
+    expect(needsLabel(walls)).toBe(false)
+    expect(reviewReasons({ ...walls, decision: decided(null) })).toEqual([])
+  })
+
+  it('stays quiet when an item was skipped or has no note', () => {
+    expect(reviewReasons(item(4, null, 'Small crack by the door', 'Covered in snow, not checked'))).toEqual([])
+    expect(reviewReasons(item(null, 3, 'Not checked'))).toEqual([])
+  })
+
   it('lets the manager confirm a flagged item that did not get worse', () => {
     const sink = item(4, 4, null, 'New chip')
     expect(reviewReasons(sink)).toHaveLength(1)
