@@ -1,0 +1,429 @@
+{
+  "note": "Made-up cases. No answers here on purpose. See docs/AI_PLAN.md section 5.",
+  "tenancy": {
+    "from": "2024-09-01",
+    "to": "2026-12-15"
+  },
+  "cases": [
+    {
+      "id": "D1",
+      "set": "dev",
+      "room": "Hallway",
+      "item": "Coat hooks",
+      "moveIn": {
+        "age": "4 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 4,
+        "note": "Paint rubbed thin where bags hung"
+      }
+    },
+    {
+      "id": "D2",
+      "set": "dev",
+      "room": "Kitchen",
+      "item": "Oven door",
+      "moveIn": {
+        "age": "3 years",
+        "rating": 5,
+        "note": "Clean"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Glass panel shattered"
+      }
+    },
+    {
+      "id": "D3",
+      "set": "dev",
+      "room": "Bathroom",
+      "item": "Toilet",
+      "moveIn": {
+        "age": "11 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Keeps running, flapper has perished"
+      }
+    },
+    {
+      "id": "D4",
+      "set": "dev",
+      "room": "Bedroom",
+      "item": "Blinds",
+      "moveIn": {
+        "age": "6 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Cord frayed, still opens"
+      }
+    },
+    {
+      "id": "D5",
+      "set": "dev",
+      "room": "Living room",
+      "item": "Flooring, hardwood",
+      "moveIn": {
+        "age": "15 years",
+        "rating": 3,
+        "note": "Finish already dull"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Finish gone in front of the sofa"
+      }
+    },
+    {
+      "id": "D6",
+      "set": "dev",
+      "room": "Kitchen",
+      "item": "Light fixture",
+      "moveIn": {
+        "age": "2 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Flickers even with a new bulb"
+      }
+    },
+    {
+      "id": "D7",
+      "set": "dev",
+      "room": "Den",
+      "item": "Walls",
+      "moveIn": {
+        "age": "Painted before move-in",
+        "rating": 5,
+        "note": "Fresh paint"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Large area painted black by the occupant"
+      }
+    },
+    {
+      "id": "D8",
+      "set": "dev",
+      "room": "Balcony",
+      "item": "Sliding door",
+      "moveIn": {
+        "age": "8 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Hard to slide, track full of grit"
+      }
+    },
+    {
+      "id": "T1",
+      "set": "test",
+      "room": "Entrance",
+      "item": "Door",
+      "moveIn": {
+        "age": "5 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Frame split beside the lock, wood splintered"
+      }
+    },
+    {
+      "id": "T2",
+      "set": "test",
+      "room": "Living room",
+      "item": "Walls",
+      "moveIn": {
+        "age": "Painted before move-in",
+        "rating": 5,
+        "note": "Fresh paint"
+      },
+      "moveOut": {
+        "rating": 4,
+        "note": "Slight yellowing near the window"
+      }
+    },
+    {
+      "id": "T3",
+      "set": "test",
+      "room": "Living room",
+      "item": "Flooring, laminate",
+      "moveIn": {
+        "age": "7 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Boards swollen beside the balcony door after rain came in"
+      }
+    },
+    {
+      "id": "T4",
+      "set": "test",
+      "room": "Living room",
+      "item": "Ceiling fan",
+      "moveIn": {
+        "age": "9 years",
+        "rating": 4,
+        "note": "Quiet"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Hums, turns slowly on every setting"
+      }
+    },
+    {
+      "id": "T5",
+      "set": "test",
+      "room": "Kitchen",
+      "item": "Countertop",
+      "moveIn": {
+        "age": "1 year",
+        "rating": 5,
+        "note": "New"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Round scorch the size of a pan"
+      }
+    },
+    {
+      "id": "T6",
+      "set": "test",
+      "room": "Kitchen",
+      "item": "Cabinet handles",
+      "moveIn": {
+        "age": "10 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Finish faded where hands touch"
+      }
+    },
+    {
+      "id": "T7",
+      "set": "test",
+      "room": "Kitchen",
+      "item": "Fridge",
+      "moveIn": {
+        "age": "6 years",
+        "rating": 5,
+        "note": "Clean and working"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Two shelves snapped, rest is fine"
+      }
+    },
+    {
+      "id": "T8",
+      "set": "test",
+      "room": "Kitchen",
+      "item": "Sink drain",
+      "moveIn": {
+        "age": "14 years",
+        "rating": 3,
+        "note": "Drains slowly"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Pipe joint corroded and weeping"
+      }
+    },
+    {
+      "id": "T9",
+      "set": "test",
+      "room": "Kitchen",
+      "item": "Flooring, vinyl",
+      "moveIn": {
+        "age": "2 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Several short cuts near the counter"
+      }
+    },
+    {
+      "id": "T10",
+      "set": "test",
+      "room": "Bathroom",
+      "item": "Caulking",
+      "moveIn": {
+        "age": "5 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Shrunk and lifting along the tub"
+      }
+    },
+    {
+      "id": "T11",
+      "set": "test",
+      "room": "Bathroom",
+      "item": "Mirror",
+      "moveIn": {
+        "age": "5 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Dark spots creeping in from the edge"
+      }
+    },
+    {
+      "id": "T12",
+      "set": "test",
+      "room": "Bathroom",
+      "item": "Shower door",
+      "moveIn": {
+        "age": "3 years",
+        "rating": 5,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 1,
+        "note": "Came off the top rail and hangs by one roller"
+      }
+    },
+    {
+      "id": "T13",
+      "set": "test",
+      "room": "Bathroom",
+      "item": "Walls",
+      "moveIn": {
+        "age": "4 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Paint bubbling around the vent, vent is dead"
+      }
+    },
+    {
+      "id": "T14",
+      "set": "test",
+      "room": "Bedroom",
+      "item": "Flooring, carpet",
+      "moveIn": {
+        "age": "1 year",
+        "rating": 5,
+        "note": "New"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Big purple stain that did not come out"
+      }
+    },
+    {
+      "id": "T15",
+      "set": "test",
+      "room": "Bedroom",
+      "item": "Flooring, carpet",
+      "moveIn": {
+        "age": "12 years",
+        "rating": 3,
+        "note": "Flattened in places"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Flat across the whole room, colour uneven"
+      }
+    },
+    {
+      "id": "T16",
+      "set": "test",
+      "room": "Bedroom",
+      "item": "Closet door",
+      "moveIn": {
+        "age": "8 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "Off its track, goes back on but slips again"
+      }
+    },
+    {
+      "id": "T17",
+      "set": "test",
+      "room": "Bedroom",
+      "item": "Window lock",
+      "moveIn": {
+        "age": "16 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 1,
+        "note": "Latch no longer catches, window swings open"
+      }
+    },
+    {
+      "id": "T18",
+      "set": "test",
+      "room": "Bedroom",
+      "item": "Walls",
+      "moveIn": {
+        "age": "Painted before move-in",
+        "rating": 5,
+        "note": "Fresh paint"
+      },
+      "moveOut": {
+        "rating": 3,
+        "note": "About thirty pin holes and strips of tape residue"
+      }
+    },
+    {
+      "id": "T19",
+      "set": "test",
+      "room": "Hallway",
+      "item": "Thermostat",
+      "moveIn": {
+        "age": "3 years",
+        "rating": 5,
+        "note": "Working"
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Cover missing, wires showing"
+      }
+    },
+    {
+      "id": "T20",
+      "set": "test",
+      "room": "Balcony",
+      "item": "Deck boards",
+      "moveIn": {
+        "age": "13 years",
+        "rating": 4,
+        "note": null
+      },
+      "moveOut": {
+        "rating": 2,
+        "note": "Two boards soft and spongy, no covering above"
+      }
+    }
+  ]
+}
