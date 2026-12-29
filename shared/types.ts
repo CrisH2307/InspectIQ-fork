@@ -46,6 +46,8 @@ export interface Photo {
 export type EvidenceRef = 'moveIn.age' | 'moveIn.rating' | 'moveIn.note' | 'moveOut.rating' | 'moveOut.note' | 'tenancy'
 
 export interface Suggestion {
+  /** Unique for every run. A decision must name the suggestion that was on screen. */
+  id: string
   itemId: number
   label: Label
   reason: string
@@ -87,8 +89,8 @@ export interface Decision {
   urgency: Urgency | null
   /** Why the manager changed the suggestion, if they gave a reason. */
   reason: string | null
-  /** The AI label at the time of the decision, kept for the audit trail. */
-  suggestedLabel: Label | null
+  /** A copy of the suggestion on screen when the manager decided. History only: `label` is the outcome, even when they differ. */
+  suggestion: Suggestion | null
   /** The id of the photo check on screen when the manager decided. A different check reopens a conflict. */
   photoCheckId: string | null
   decidedAt: string
@@ -100,6 +102,7 @@ export interface Item {
   name: string
   moveIn: MoveIn
   moveOut: MoveOut
+  /** At most one per phase. A new one replaces the old. */
   photos: Photo[]
   suggestion: Suggestion | null
   aiFailure: AiFailure | null

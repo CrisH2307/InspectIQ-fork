@@ -87,7 +87,7 @@ describe('notes at an unchanged rating', () => {
 })
 
 describe('review reasons', () => {
-  const decided = (label: 'damage' | null) => ({ label, urgency: null, reason: null, suggestedLabel: null, photoCheckId: null, decidedAt: '' })
+  const decided = (label: 'damage' | null) => ({ label, urgency: null, reason: null, suggestion: null, photoCheckId: null, decidedAt: '' })
 
   it('keeps a decline open until a label is chosen', () => {
     expect(reviewReasons({ ...item(5, 2), decision: decided(null) })).toHaveLength(1)
@@ -103,7 +103,7 @@ describe('review reasons', () => {
 
 describe('photo conflicts', () => {
   const check = (id: string) => ({ id, itemId: 1, outcome: 'difference' as const, observations: ['Chip on rim'], uncertainty: null, conflict: 'The photos show a chip that the note does not mention.', model: 'test', photoIds: ['a', 'b'] as [string, string], createdAt: '' })
-  const decision = { label: 'damage' as const, urgency: null, reason: null, suggestedLabel: null, photoCheckId: 'seen', decidedAt: '' }
+  const decision = { label: 'damage' as const, urgency: null, reason: null, suggestion: null, photoCheckId: 'seen', decidedAt: '' }
 
   it('are settled by a decision made with the check on screen', () => {
     expect(reviewReasons({ ...item(5, 2), decision, photoCheck: check('seen') })).toEqual([])
@@ -115,7 +115,7 @@ describe('photo conflicts', () => {
 })
 
 describe('urgency', () => {
-  const suggestion = { itemId: 1, label: 'damage' as const, reason: '', evidence: [], urgency: 'routine' as const, urgencyReason: '', uncertainty: null, model: 'test', createdAt: '' }
+  const suggestion = { id: 's', itemId: 1, label: 'damage' as const, reason: '', evidence: [], urgency: 'routine' as const, urgencyReason: '', uncertainty: null, model: 'test', createdAt: '' }
 
   it('treats a rating of 1 as urgent even when the AI says routine', () => {
     expect(effectiveUrgency({ ...item(5, 1), suggestion })).toBe('urgent')
@@ -123,7 +123,7 @@ describe('urgency', () => {
   })
 
   it('lets the manager overrule both', () => {
-    const decision = { label: 'damage' as const, urgency: 'soon' as const, reason: null, suggestedLabel: null, photoCheckId: null, decidedAt: '' }
+    const decision = { label: 'damage' as const, urgency: 'soon' as const, reason: null, suggestion: null, photoCheckId: null, decidedAt: '' }
     expect(effectiveUrgency({ ...item(5, 1), suggestion, decision })).toBe('soon')
   })
 })

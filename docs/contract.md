@@ -31,7 +31,7 @@ export interface Store {
   removePhoto(photoId: string): void
   saveSuggestion(result: Suggestion | AiFailure): void
   savePhotoCheck(check: PhotoCheck): void
-  decide(id: number, decision: { label; urgency; reason; photoCheckId }): Item
+  decide(id: number, decision: { label; urgency; reason; suggestionId; photoCheckId }): Item
   reset(): void
   onChange(listener: () => void): () => void
   audit(): AuditEntry[]
@@ -44,7 +44,7 @@ export function checkPhotos(item: Item, before: Buffer, after: Buffer, signal?: 
 export function aiStatus(): Promise<{ ready: boolean; model: string; problem: string | null }>
 
 // server/report.ts
-export function renderReport(inspection: Inspection, readPhoto: (id: string) => Buffer | null, options: { draft: boolean }): string
+export function renderReport(inspection: Inspection, readPhoto: (id: string) => Buffer | null, options: { draft: boolean }): Promise<string>
 ```
 
 ## Routes
@@ -66,7 +66,7 @@ Errors are `{ "error": "sentence a manager can act on" }` with a 4xx or 5xx stat
 | `GET /api/ai/status` | | `{ ready, model, problem }` |
 | `POST /api/items/:id/suggest` | | `Item` |
 | `POST /api/items/:id/photo-check` | | `Item` |
-| `PUT /api/items/:id/decision` | `{ label, urgency, reason, photoCheckId }` | `Item` |
+| `PUT /api/items/:id/decision` | `{ label, urgency, reason, suggestionId, photoCheckId }` | `Item` |
 | `GET /api/report?draft=1` | | HTML. Without `draft`, 409 lists what is unfinished |
 | `POST /api/reset` | | 204 |
 
@@ -90,6 +90,11 @@ can ask for it. Nothing is guessed and the previous inspection is kept.
 - An unchanged rating can still need review, because of a new note or a photo check.
 - Changing the move-out record or a photo clears that item's suggestion, photo check and decision when they relied on it.
 - AI output is a suggestion. Only `decision` is a final label, and only a person creates one.
+- A decision sends the id of the suggestion on screen, or null. If it is not the item's current suggestion the server answers 409, so
+  the manager looks again. Otherwise the server copies that suggestion into `decision.suggestion`.
+- The final label in the report is always `decision.label`, whether or not there was a suggestion. When there was one, the report
+  also says what the AI had suggested, as history and never as the outcome.
+- The AI's own words, about labels or photos, stay on the review screen, because nothing can prove them true.
 - A decision sends the id of the photo check on screen, or null. A conflict from any other check reopens the item.
 - A move-out rating of 1 is urgent unless the manager says otherwise.
 - When `fictional` is true, the screens and every report say the apartment and its data are made up.
