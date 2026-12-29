@@ -88,6 +88,7 @@ can ask for it. Nothing is guessed and the previous inspection is kept.
 - A missing rating stays missing. Say why the item cannot be compared.
 - Only an item whose rating dropped gets a label. An improvement is shown without one.
 - An unchanged rating can still need review, because of a new note or a photo check.
+- An inspected item with no move-in rating needs review when it has a move-out note. It never gets a suggested label.
 - Changing the move-out record or a photo clears that item's suggestion, photo check and decision when they relied on it.
 - AI output is a suggestion. Only `decision` is a final label, and only a person creates one.
 - A decision sends the id of the suggestion on screen, or null. If it is not the item's current suggestion the server answers 409, so
