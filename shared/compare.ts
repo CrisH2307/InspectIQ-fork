@@ -1,4 +1,4 @@
-import type { Item, Urgency } from './types.ts'
+import type { EvidenceRef, Item, Urgency } from './types.ts'
 
 export type Change =
   | { kind: 'pending' }
@@ -47,6 +47,9 @@ export function effectiveUrgency(item: Pick<Item, 'moveOut' | 'suggestion' | 'de
   return item.suggestion?.urgency ?? null
 }
 
+/** A photo check raised something and the manager has not decided with it on screen. */
+export const hasOpenConflict = ({ photoCheck, decision }: Item) => !!photoCheck?.conflict && decision?.photoCheckId !== photoCheck.id
+
 /** Why an item needs the manager's attention before the report can be final. Empty when it does not. */
 export function reviewReasons(item: Item): string[] {
   const { decision, photoCheck } = item
@@ -61,8 +64,18 @@ export function reviewReasons(item: Item): string[] {
     if (item.moveOut.rating === 1) reasons.push('Rated unsafe.')
   }
   // A decision only covers photo conflicts the manager had on screen.
-  if (photoCheck?.conflict && (!decision || decision.photoCheckId !== photoCheck.id)) reasons.push(photoCheck.conflict)
+  if (hasOpenConflict(item)) reasons.push(photoCheck!.conflict!)
   return reasons
+}
+
+/** Whether every field the AI cites exists and has something in it. At least one is needed. */
+export function hasEvidence({ moveIn, moveOut }: Item, refs: readonly EvidenceRef[]): boolean {
+  const cells: Record<EvidenceRef, unknown> = {
+    'moveIn.age': moveIn.age, 'moveIn.rating': moveIn.rating, 'moveIn.note': moveIn.note,
+    'moveOut.rating': moveOut.rating, 'moveOut.note': moveOut.note, tenancy: 'known',
+  }
+  // The list came from a model, so it may not be a list at all.
+  return Array.isArray(refs) && refs.length > 0 && (refs as EvidenceRef[]).every(ref => typeof ref === 'string' && Object.hasOwn(cells, ref) && !!String(cells[ref] ?? '').trim())
 }
 
 export function summarise(items: Observed[]) {

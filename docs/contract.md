@@ -8,7 +8,7 @@ ratings are compared.
 
 | Path | Responsibility |
 |---|---|
-| `server/store.ts` | SQLite persistence (`node:sqlite`, file in `var/`), photo files, change notifications |
+| `server/store.ts` | SQLite persistence (`node:sqlite`, file in `var/`), photo files, change notifications. One running app owns the folder at a time |
 | `server/import.ts` | Reads the workbook into items. Match by item ID, never by row order |
 | `server/api.ts` | The routes below. Validates input and calls the other modules |
 | `server/ai/` | Label suggestions and photo checks through a local Ollama model |
@@ -22,17 +22,18 @@ ratings are compared.
 // server/store.ts
 export interface Store {
   get(): Inspection | null
-  importMoveIn(data: { unit; moveInDate; moveOutDate; fictional; items }): Inspection
-  fillPractice(rows: PracticeRow[]): Inspection
-  addItem(item: { room; name; age; rating; note }): Item
-  recordMoveOut(id: number, entry: { status; rating; note; skipReason }): Item
-  addPhoto(id: number, photo: { phase; source; simulated }, jpeg: Buffer): Photo
+  importMoveIn(data: { unit; moveInDate; moveOutDate; fictional; items }, replaces: string | null): Inspection
+  fillPractice(inspectionId: string, rows: PracticeRow[]): Inspection
+  addItem(inspectionId: string, item: { room; name; age; rating; note }): Item
+  recordMoveOut(id: number, entry: { status; rating; note; skipReason; inspectionId; basedOn }): Item
+  addPhoto(id: number, photo: { phase; source; simulated; inspectionId; replaces }, jpeg: Buffer): Photo
   readPhoto(photoId: string): Buffer | null
   removePhoto(photoId: string): void
-  saveSuggestion(result: Suggestion | AiFailure): void
-  savePhotoCheck(check: PhotoCheck): void
-  decide(id: number, decision: { label; urgency; reason; suggestionId; photoCheckId }): Item
-  reset(): void
+  saveSuggestion(result: Suggestion | AiFailure, revision: string): void
+  savePhotoCheck(check: PhotoCheck, revision: string): void
+  decide(id: number, decision: { label; urgency; reason; suggestionId; photoCheckId; revision }): Item
+  reset(inspectionId: string): void
+  cleanUp(): number | null
   onChange(listener: () => void): () => void
   audit(): AuditEntry[]
 }
@@ -55,20 +56,21 @@ Errors are `{ "error": "sentence a manager can act on" }` with a 4xx or 5xx stat
 |---|---|---|
 | `GET /api/inspection` | | `Inspection` or `null` |
 | `GET /api/events` | | Server-sent events. Sends `change` after every save |
-| `POST /api/import?unit=&moveInDate=&moveOutDate=` | raw `.xlsx` | `Inspection`. See Import below |
-| `POST /api/import/sample` | | The same, from `data/sample-data.xlsx` |
-| `POST /api/practice` | `{ exceptRooms: string[] }` | `Inspection`. Fills untouched items from the sample Move-out tab and marks them `practice` |
-| `POST /api/items` | `{ room, name, age, rating, note }` | `Item` |
-| `PUT /api/items/:id/move-out` | `{ status, rating, note, skipReason }` | `Item` |
-| `POST /api/items/:id/photos?phase=&source=&simulated=` | raw image | `Photo` |
+| `POST /api/import?unit=&moveInDate=&moveOutDate=&inspectionId=` | raw `.xlsx` | `Inspection`. See Import below |
+| `POST /api/import/sample` | `{ inspectionId }` | The same, from `data/sample-data.xlsx` |
+| `POST /api/practice` | `{ exceptRooms: string[], inspectionId }` | `Inspection`. Fills items from the sample Move-out tab and marks them `practice`. Leaves out any item with a move-out record, move-out photo, photo check or decision |
+| `POST /api/items` | `{ room, name, age, rating, note, inspectionId }` | `Item` |
+| `PUT /api/items/:id/move-out` | `{ status, rating, note, skipReason, inspectionId, basedOn }` | `Item` |
+| `POST /api/items/:id/photos?phase=&source=&simulated=&inspectionId=&replaces=` | raw image | `Photo` |
 | `GET /api/photos/:photoId` | | JPEG |
 | `DELETE /api/photos/:photoId` | | 204 |
 | `GET /api/ai/status` | | `{ ready, model, problem }` |
 | `POST /api/items/:id/suggest` | | `Item` |
 | `POST /api/items/:id/photo-check` | | `Item` |
-| `PUT /api/items/:id/decision` | `{ label, urgency, reason, suggestionId, photoCheckId }` | `Item` |
+| `PUT /api/items/:id/decision` | `{ label, urgency, reason, suggestionId, photoCheckId, revision }` | `Item` |
 | `GET /api/report?draft=1` | | HTML. Without `draft`, 409 lists what is unfinished |
-| `POST /api/reset` | | 204 |
+| `POST /api/reset` | `{ inspectionId }` | 204 |
+| `POST /api/cleanup` | | `{ photosLeft }`. Tries again to delete old photo files and says how many are still on disk, or null if that could not be checked |
 
 ## Import
 
@@ -90,13 +92,24 @@ can ask for it. Nothing is guessed and the previous inspection is kept.
 - An unchanged rating can still need review, because of a new note or a photo check.
 - An inspected item with no move-in rating needs review when it has a move-out note. It never gets a suggested label.
 - Changing the move-out record or a photo clears that item's suggestion, photo check and decision when they relied on it.
+- Every import gets a new `Inspection.id`. Saving a record, photo, item or practice data names it, and gets 409 if that inspection was replaced.
+- `basedOn` is the `moveOut.updatedAt` the screen started from. If another device changed the record since, the save gets 409.
+- `replaces` is the id of the photo on screen for that phase, or empty. If another one is there now, the upload gets 409 and nothing is lost.
+- Every edit to an item's move-out record or photos, and every decision, gives it a new `revision`. A decision or AI result names the revision it is about,
+  and gets 409 if the item has changed, was removed, or belongs to an inspection that was replaced.
+- The audit keeps each AI result and decision with a copy of the record at that moment. For privacy, replacing or removing a photo
+  deletes its file, so the audit keeps only that photo's id, source and date. Nobody can edit the audit of a current inspection. Reset, or importing
+  another workbook, erases the old inspection completely: records, photos and audit. Both name the inspection on screen, or null if there was none, and
+  get 409 if that is no longer the current one. If a photo file cannot be deleted, the screens say so and offer to try again.
+- A practice record stays marked as practice while it keeps the practice rating, note or skip reason. It becomes manual once none is left.
 - AI output is a suggestion. Only `decision` is a final label, and only a person creates one.
 - A decision sends the id of the suggestion on screen, or null. If it is not the item's current suggestion the server answers 409, so
   the manager looks again. Otherwise the server copies that suggestion into `decision.suggestion`.
 - The final label in the report is always `decision.label`, whether or not there was a suggestion. When there was one, the report
   also says what the AI had suggested, as history and never as the outcome.
 - The AI's own words, about labels or photos, stay on the review screen, because nothing can prove them true.
-- A decision sends the id of the photo check on screen, or null. A conflict from any other check reopens the item.
+- A decision sends the id of the photo check on screen, or null. Any id but the item's current check gets 409. A conflict from any other check reopens the item.
+- A photo conflict stays until the manager decides on it or the record or photos change. Until then another photo check gets 409.
 - A move-out rating of 1 is urgent unless the manager says otherwise.
 - When `fictional` is true, the screens and every report say the apartment and its data are made up.
 - The tool never says who pays and never gives legal advice.

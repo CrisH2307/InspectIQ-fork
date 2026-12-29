@@ -9,7 +9,7 @@ function item(from: Rating | null, to: Rating | null, inNote: string | null = nu
     id: 1, room: 'Room', name: 'Thing',
     moveIn: { age: null, rating: from, note: inNote },
     moveOut: { status: to === null ? 'skipped' : 'inspected', rating: to, note: outNote, skipReason: to === null ? 'Blocked' : null, source: 'manual', updatedAt: null },
-    photos: [], suggestion: null, aiFailure: null, photoCheck: null, decision: null,
+    revision: 'r', photos: [], suggestion: null, aiFailure: null, photoCheck: null, decision: null,
   }
 }
 

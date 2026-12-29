@@ -102,6 +102,8 @@ export interface Item {
   name: string
   moveIn: MoveIn
   moveOut: MoveOut
+  /** Changes with every edit to the move-out record or a photo, and with every decision. A decision or AI result must name the one it is about. */
+  revision: string
   /** At most one per phase. A new one replaces the old. */
   photos: Photo[]
   suggestion: Suggestion | null
@@ -111,6 +113,8 @@ export interface Item {
 }
 
 export interface Inspection {
+  /** New for every import. A save must name it, so a screen left open on an old apartment cannot write into a new one. */
+  id: string
   /** True when the workbook says its apartment is made up. Kept through every edit and disclosed in the report. */
   fictional: boolean
   unit: string
