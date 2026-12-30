@@ -114,6 +114,7 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
 
       <section className="stack">
         <h2>Move-out, {day(inspection.moveOutDate)}</h2>
+        {item.decision && <p className="hint"><strong>The manager already decided: {item.decision.label ?? 'no label needed'}.</strong> A change to this record or its photos removes that decision.</p>}
         <div role="group" aria-label="Move-out rating" className="ratings">
           {RATINGS.map(r => (
             <button key={r} type="button" aria-pressed={!draft.skipped && draft.rating === r} className={r === 1 ? 'unsafe' : ''} onClick={() => rate(r)}>

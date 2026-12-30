@@ -147,6 +147,23 @@ it('leaves nothing of an old apartment on the phone, even when another device re
   expect(await kept()).not.toContain('Secret')
 })
 
+it('says on the walkthrough that a change removes the final label', async () => {
+  const warning = phone.getByText('A change to this record or its photos removes that decision.')
+  await open('#/walkthrough/2')
+  await rate(2)
+  await saved()
+  expect(await warning.count()).toBe(0)
+  const { id, revision } = store.get()!.items.find(i => i.id === 2)!
+  store.decide(id, { label: 'damage', urgency: null, reason: null, suggestionId: null, photoCheckId: null, revision })
+  await warning.waitFor()
+  await phone.getByText('The manager already decided: damage.').waitFor()
+  await rate(3)
+  await saved()
+  await warning.waitFor({ state: 'detached' })
+  expect(store.get()!.items.find(i => i.id === 2)!.decision).toBeNull()
+  expect(problems).toEqual([])
+})
+
 it('keeps a chosen photo that was not added yet, and says so', async () => {
   const buffer = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'teal' } }).jpeg().toBuffer()
   await open('#/walkthrough/2')
