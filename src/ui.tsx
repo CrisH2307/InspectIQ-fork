@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { compare, effectiveUrgency, reviewReasons } from '../shared/compare.ts'
 import type { Inspection, Item, Phase, Rating } from '../shared/types.ts'
-import { drafts, dropUpload, isUnsaved, removePhoto, reportRefusal, sendPhoto, useStore } from './store.ts'
+import { drafts, dropUpload, hasPick, isUnsaved, removePhoto, reportRefusal, sendPhoto, setPick, useStore } from './store.ts'
 
 export const RATINGS: readonly Rating[] = [1, 2, 3, 4, 5]
 const WORDS = { 1: 'Unsafe', 2: 'Poor', 3: 'Fair', 4: 'Good', 5: 'Excellent' }
@@ -102,11 +102,9 @@ const ACCEPT = 'image/jpeg,image/png,image/webp'
 const phaseName = (phase: Phase) => phase === 'moveIn' ? 'move-in' : 'move-out'
 
 export function Photos({ item, phase }: { item: Item; phase: Phase }) {
-  const { uploads } = useStore()
-  const [picked, setPicked] = useState<File | null>(null)
-  const [source, setSource] = useState('')
-  const [simulated, setSimulated] = useState(false)
+  const { uploads, picks } = useStore()
   const key = `${item.id}/${phase}`
+  const picked = picks.get(key)
   const upload = uploads.get(key)
   const photos = item.photos.filter(p => p.phase === phase)
 
@@ -121,7 +119,7 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
             e.target.value = ''
             if (!file) return
             if (camera) void sendPhoto(item.id, phase, { file, source: 'Taken by the inspector', simulated: false })
-            else setPicked(file)
+            else setPick(key, { source: '', simulated: false, ...picked, file })
           }} />
       </label>
     )
@@ -150,15 +148,15 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
       {picked && (
         <form className="stack" onSubmit={e => {
           e.preventDefault()
-          void sendPhoto(item.id, phase, { file: picked, source: source.trim() || 'Added from a file', simulated })
-          setPicked(null)
+          void sendPhoto(item.id, phase, { ...picked, source: picked.source.trim() || 'Added from a file' })
+          setPick(key, null)
         }}>
-          <p className="wrap">Add {picked.name}</p>
+          <p className="wrap">Add {picked.file.name}</p>
           <label>Where the photo is from (optional)
-            <input value={source} onChange={e => setSource(e.target.value)} />
+            <input value={picked.source} onChange={e => setPick(key, { ...picked, source: e.target.value })} />
           </label>
-          <label className="tick"><input type="checkbox" checked={simulated} onChange={e => setSimulated(e.target.checked)} />Staged or generated image</label>
-          <div className="row"><button className="primary">Add photo</button><button type="button" onClick={() => setPicked(null)}>Cancel</button></div>
+          <label className="tick"><input type="checkbox" checked={picked.simulated} onChange={e => setPick(key, { ...picked, simulated: e.target.checked })} />Staged or generated image</label>
+          <div className="row"><button className="primary">Add photo</button><button type="button" onClick={() => setPick(key, null)}>Cancel</button></div>
         </form>
       )}
       {upload && (
@@ -220,5 +218,6 @@ export function progress(item: Item): { done: boolean; why: string | null } {
   if (slot?.state === 'failed') return { done: false, why: 'Not saved' }
   if (slot?.state === 'conflict') return { done: false, why: 'Changed on another device' }
   if (slot?.state === 'incomplete') return { done: false, why: slot.draft.skipped ? 'Needs a reason' : 'Needs a rating' }
+  if (hasPick(item.id)) return { done: false, why: 'Photo not added' }
   return { done: slot !== undefined || item.moveOut.status !== 'unentered', why: null }
 }

@@ -147,6 +147,28 @@ it('leaves nothing of an old apartment on the phone, even when another device re
   expect(await kept()).not.toContain('Secret')
 })
 
+it('keeps a chosen photo that was not added yet, and says so', async () => {
+  const buffer = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'teal' } }).jpeg().toBuffer()
+  await open('#/walkthrough/2')
+  await rate(5)
+  await saved()
+  await phone.getByLabel(/^Choose a file, move-out/).setInputFiles({ name: 'walls.jpg', mimeType: 'image/jpeg', buffer })
+  await phone.getByLabel('Staged or generated image').check()
+  await phone.getByRole('status').filter({ hasText: 'Photo not added yet' }).waitFor()
+  await phone.getByRole('link', { name: /^Next/ }).click()
+  await phone.getByRole('heading', { name: 'Smoke alarm', level: 1 }).waitFor()
+  expect(await phone.getByRole('button', { name: 'Add photo' }).count()).toBe(0)
+
+  await open('#/walkthrough')
+  await phone.getByText('Photo not added', { exact: true }).waitFor()
+  await open('#/walkthrough/2')
+  await phone.getByText('Add walls.jpg').waitFor()
+  await phone.getByRole('button', { name: 'Add photo' }).click()
+  await saved()
+  expect(store.get()!.items.find(i => i.id === 2)!.photos).toMatchObject([{ phase: 'moveOut', simulated: true }])
+  expect(problems).toEqual([])
+})
+
 it('explains an unreadable answer and a mistyped address instead of breaking', async () => {
   await open('#/walkthrough/add/%E0%A4%A')
   await phone.getByRole('heading', { name: 'Add an item' }).waitFor()
