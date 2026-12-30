@@ -32,6 +32,7 @@ async function api<T>(method: string, path: string, body?: unknown, signal?: Abo
   return data as T
 }
 
+export interface PickedPhoto { file: File; source: string; simulated: boolean }
 export interface Upload { /** The apartment on screen when the photo was picked. A retry must not land in another one. */ inspectionId: string; /** The photo it takes the place of, if any. */ replaces: string | null; file: File; url: string; source: string; simulated: boolean; error: string | null }
 interface AiRun { kind: 'suggest' | 'photo-check'; id: number; done: number; total: number; stopping: boolean }
 
@@ -48,6 +49,8 @@ export const state = {
   aiErrors: new Map<string, string>(),
   /** Photos being sent or waiting for a retry, by `item id/phase`. */
   uploads: new Map<string, Upload>(),
+  /** Photos chosen from a file but not added yet, by `item id/phase`. They outlive the screen that chose them. */
+  picks: new Map<string, PickedPhoto>(),
 }
 
 let version = 0
@@ -96,6 +99,7 @@ function show(next: Inspection | null) {
   if (!next) drafts.clear()
   if (state.run) state.run.stopping = true
   state.aiErrors.clear()
+  state.picks.clear()
   for (const [key, upload] of [...state.uploads]) if (upload.inspectionId !== next?.id) dropUpload(key)
   try {
     for (const key of Object.keys(localStorage)) if (key.startsWith('inspectiq/') && !(next && key.startsWith(inspectionKey(next)))) localStorage.removeItem(key)
@@ -149,7 +153,7 @@ export function connect() {
 
 // Phones freeze background tabs, which can drop events.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh() })
-window.addEventListener('beforeunload', e => { if (state.uploads.size) e.preventDefault() })
+window.addEventListener('beforeunload', e => { if (state.uploads.size || state.picks.size) e.preventDefault() })
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export async function importWorkbook(file: File, given: Record<string, string>) {
@@ -197,6 +201,12 @@ export async function sendPhoto(id: number, phase: Phase, photo: Omit<Upload, 'u
   await refresh()
   dropUpload(key)
 }
+export function setPick(key: string, pick: PickedPhoto | null) {
+  if (pick) state.picks.set(key, pick)
+  else state.picks.delete(key)
+  emit()
+}
+export const hasPick = (id: number) => (['moveIn', 'moveOut'] as const).some(phase => state.picks.has(`${id}/${phase}`))
 export function dropUpload(key: string) {
   const upload = state.uploads.get(key)
   if (upload) URL.revokeObjectURL(upload.url)
@@ -254,7 +264,7 @@ export function stopAi() {
 
 /** Whether this device holds something about the item that the server does not have yet. */
 export const isUnsaved = (id: number) =>
-  (drafts.get(id)?.state ?? 'saved') !== 'saved' || (['moveIn', 'moveOut'] as const).some(phase => state.uploads.has(`${id}/${phase}`))
+  (drafts.get(id)?.state ?? 'saved') !== 'saved' || hasPick(id) || (['moveIn', 'moveOut'] as const).some(phase => state.uploads.has(`${id}/${phase}`))
 
 /** Asks the server for the final report. Returns its refusal, or null when it is ready to open. */
 export async function reportRefusal(): Promise<string | null> {

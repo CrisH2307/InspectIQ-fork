@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { compare } from '../shared/compare.ts'
 import type { Inspection, Item, Rating } from '../shared/types.ts'
 import { draftFrom, missing } from './drafts.ts'
-import { addItem, drafts, fillPractice, inspectionKey, useStore, useSticky } from './store.ts'
+import { addItem, drafts, fillPractice, hasPick, inspectionKey, useStore, useSticky } from './store.ts'
 import { byRoom, day, Icon, Photos, plural, PracticeTag, Problem, progress, RATINGS, ratingText, ratingWord, Tag, useAction } from './ui.tsx'
 
 /** The next item still open after this one, going round to the start. */
@@ -153,6 +153,7 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
             : slot?.state === 'conflict' ? <Tag icon="warning" warn>Not saved. Choose a version above</Tag>
             : needed ? <Tag icon="pending">Not complete. {needed}</Tag>
             : slot && slot.state !== 'saved' ? <Tag icon="pending">Saving</Tag>
+            : hasPick(id) ? <Tag icon="warning" warn>Photo not added yet</Tag>
             : <Tag icon="check">Saved</Tag>}
           {slot?.state === 'failed' && <>
             <button type="button" onClick={() => drafts.push(id)}><Icon name="retry" />Retry</button>
