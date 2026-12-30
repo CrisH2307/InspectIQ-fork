@@ -35,16 +35,17 @@ manager changes the label, and the report shows the manager's choice.
 | Time | On screen | Say |
 |---|---|---|
 | 0:00 | Move-in record, by room | "A manager compares an apartment at two dates. Changes get missed, and wear gets mistaken for damage. This is the made-up apartment from the brief: 26 items, 7 rooms." |
-| 0:20 | Phone: enter the whole Entrance (3 items), with a photo | "On the phone I rate the door, the walls and the smoke alarm, and add a photo. It saves as I go. I entered the other rooms the same way earlier." |
+| 0:20 | Phone: enter the whole Entrance (3 items), with a photo | "On the phone I rate the door, the walls and the smoke alarm, and add a photo. It saves as I go. The other rooms use the sample workbook's results, and are marked as sample data." |
 | 0:55 | Desktop: change summary | "The desktop already has it. 18 got worse, 1 improved, 5 are the same, and 2 cannot be compared because a rating is missing. Code does this part, not AI." |
 | 1:10 | A suggestion. Change one label | "AI suggests a label and shows the facts it used. I disagree with this one, so I change it. My choice is what counts." |
 | 1:30 | Finished report | "Here is the report, with photos from both dates and my label." |
-| 1:45 | The sink, then the photo check | "Now the tricky one. The sink is 4 both times, so the ratings hide this chip. The AI checks the photos without seeing my note. With the same photo twice, it reports no difference." |
-| 2:10 | Test results | "We labelled 20 made-up cases before running the AI. It got X of Y right. Here is one it got wrong." |
+| 1:45 | The sink, then the photo check | "Now the tricky one. The sink is 4 both times, so the ratings hide this chip. The AI checks the photos without seeing my note. It asks me to look again, and I decide." |
+| 2:10 | Test results | "We tested the AI on made-up cases. It got X of Y right. Here is one it got wrong." |
 | 2:22 | Limits | "It can miss small marks in photos. The apartment data is made up, and these photos were staged. A person makes every final call." |
 
 Only say what really happens in the recording. If the photo check misses the chip, show that as the limit instead.
-Replace X and Y with the real numbers. Say which photos were staged, if any.
+Take X and Y from `evals/results.md`, and say who chose the expected labels and when. If you entered every room by hand, say
+that instead of naming the sample data. Say which photos were staged, if any.
 
 ## 4. Words we use
 

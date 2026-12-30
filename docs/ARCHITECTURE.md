@@ -27,7 +27,7 @@ Desktop browser <---"change"----+     +------> Ollama on the same computer (labe
 2. The server checks the input, saves it and an audit entry in one transaction, then answers. AI is not involved yet.
 3. The server sends `change` to every open browser. The desktop reloads the inspection.
 4. The desktop asks for suggestions, one item at a time. The server calls the model, checks the answer, and saves it
-   only if the record has not changed since the request started.
+   only if the item has not changed since the request started.
 5. The manager accepts or changes the label. That creates the decision.
 6. The report reads decisions, never suggestions, for its labels.
 
@@ -55,74 +55,70 @@ desktop queue and the report both use it, so they cannot disagree.
 | Code for comparison, AI for meaning | AI for everything | Arithmetic is exact and testable | Two places to look |
 | HTML report | PDF library | One self-contained file, prints to PDF from any browser | Print layout needs a check |
 
-**Consistency:** if two people edit the same item, the last save wins and the audit log keeps both. That is acceptable for
-one manager. For several managers, send the version you edited and refuse a save based on an old one.
+**Consistency:** every save names the version it started from. If another device changed the item since, the save is refused
+and the person chooses which version to keep. An AI answer about an older version is refused in the same way.
 
 **If this became a real product:** move the file to Postgres, photos to object storage, AI calls to a job queue with
 workers, and add sign-in with an organisation ID on every row. The rules in `shared/` would not change.
 
 ## 3. Data
 
-`shared/types.ts` is the model. Suggested tables:
+`shared/types.ts` is the model. The tables are created in `server/store.ts`.
 
-| Table | Holds | Notes |
-|---|---|---|
-| `inspection` | One row: unit, dates, `fictional` | |
-| `item` | ID, room, name, order, move-in and move-out fields, plus `suggestion`, `ai_failure`, `photo_check`, `decision` as JSON | Move-in columns are never updated after import |
-| `photo` | ID, item, phase, source, `simulated`, file name | Bytes live in `var/photos/`, not in the table |
-| `audit` | Time, item, action, before, after | Only ever added to, except on reset |
+| Table | Holds |
+|---|---|
+| `inspection` | One row: unit, dates, and whether the apartment is made up |
+| `items` | The move-in record. Never changed after import |
+| `edits` | The move-out record, plus the AI suggestion, photo check and decision, and a `revision` that changes with every edit |
+| `photos` | ID, item, date side, source and whether it is staged. The files are in `var/photos/` |
+| `audit` | A copy of each AI result and decision with the record at that moment. The database refuses edits |
 
-**What an edit clears** (R4)
+**What an edit clears**
 
 | Change | Suggestion | Photo check | Decision |
 |---|---|---|---|
 | Rating, note or skip reason | clear | clear | clear |
-| Photo added or removed | keep, it never used photos | clear | clear if it relied on the photo check |
+| Photo added or removed | keep, it never used photos | clear | clear |
 | Manager changes only the label | keep | keep | replace |
 
 ## 4. Code structure
 
 ```
-shared/            pure rules and types. No I/O, no imports from server/ or src/
-  types.ts         exists
-  compare.ts       exists
-  related.ts       P2: groups items that may share a moisture problem
+shared/            pure rules and types, no input or output
+  compare.ts       what changed, what needs review, what may be labelled
+  types.ts         the data model
 server/
-  main.ts          exists: starts the server
-  api.ts           routes: check input, call a module, shape the answer. No SQL, no prompts
-  import.ts        workbook to items
+  main.ts          starts the server
+  api.ts           routes: check input, call a module, shape the answer
   store.ts         all SQL and photo files, change events
-  report.ts        inspection to one HTML string. No SQL, no AI
+  import.ts        workbook rows to items. workbook.ts and zip.ts open the file safely in a separate thread
+  report.ts        inspection to one HTML file
   ai/
-    index.ts       suggestLabel, checkPhotos, aiStatus
-    ollama.ts      the only file that talks to the model
-    prompts.ts     prompt text and answer schemas, with a version number
+    index.ts       suggests a label
+    photos.ts      compares two photos, then compares the result with the record
+    ask.ts         asks the model, and asks once more when an answer breaks a rule
     validate.ts    checks on every answer
-    conflict.ts    compares photo findings with the written record
+    ollama.ts      the only file that talks to the model
 src/
-  App.tsx          chooses the phone or desktop view
-  api.ts           typed fetch calls and the change listener
-  field/           RoomList, ItemForm, PhotoPicker
-  review/          ChangeSummary, ReviewQueue, ItemReview
-  styles.css
-eval/
-  cases.json       made-up test notes, without answers
-  labels-a.csv     person A's answers
-  labels-b.csv     person B's answers
-  run.ts           runs the real AI code on the cases and prints the score
-  results/         saved runs, committed as proof
+  App.tsx          pages and navigation
+  Start.tsx        import
+  Walkthrough.tsx  phone screens
+  Review.tsx       desktop review
+  Maintenance.tsx  what needs action
+  store.ts         requests, live updates and uploads
+  drafts.ts        unsaved entries, retries and conflicts between devices
+evals/             made-up cases, the script that measures the AI, and its results
 tests/             unit tests, and e2e/ for the browser
 ```
 
-**Dependency rule:** `src` and `server` may import `shared`. Nothing else crosses. `api.ts` is the only file that knows
-both the store and the AI.
+**Dependency rule:** `src` and `server` may import `shared`. Nothing else crosses.
 
-**Why this shape:** each file has one reason to change. A new model changes `ollama.ts`. A new prompt changes
-`prompts.ts`. A new report layout changes `report.ts`. It also lets two people work without touching the same file.
+**Why this shape:** each file has one reason to change. A new model changes `ollama.ts`. A new report layout changes
+`report.ts`. A new comparison rule changes `compare.ts`, and the screens, server and report all follow it.
 
 ### Patterns used
 
-- **Adapter:** `ollama.ts` hides the model. Tests pass in a fake that returns fixed text.
+- **Adapter:** `ollama.ts` hides the model, so tests can replace it.
 - **Pure core:** the rules take data and return data, so tests need no server.
 - **Validate at the edge:** API input and model output are both treated as untrusted.
 
@@ -133,8 +129,8 @@ both the store and the AI.
 | Phone loses Wi-Fi during a save | "Not saved. Retry", text kept on screen | Nothing is cleared until the server confirms |
 | Ollama is not running | A banner with the fix, and a manual label picker | `aiStatus()` returns the problem in plain words |
 | Model gives an invalid answer twice | "Choose a label by hand" and the reason | Save an `AiFailure`, never a made-up label |
-| Record edited while the model is thinking | The new record, without an old suggestion | Result dropped (C1) |
-| Photo cannot be read | "Use a JPEG or PNG" | 415, the old photo is kept |
+| Record edited while the model is thinking | The new record, without an old suggestion | The result is refused, because its `revision` is old |
+| Photo cannot be read | "Use a JPEG, PNG or WebP file" | 415, the old photo is kept |
 | Report requested too early | List of unfinished items | 409, with a draft option |
 
 ## 6. Safety
@@ -142,5 +138,6 @@ both the store and the AI.
 - Listens only on this computer unless started with `npm run share`. That mode has no sign-in, so use a trusted network.
 - Limit uploads to 15 MB, check the file by opening it, not by its name.
 - Escape every note, cell and model answer in HTML.
-- Text in notes can never give the AI instructions. It is passed as marked data, and the answer must match a fixed schema.
+- Notes are passed to the AI as marked data, not as instructions, and every answer must match a fixed format. This lowers the risk
+  of a note steering the AI, but cannot remove it, so a person confirms every label.
 - Photos are re-encoded, which removes location and device details.
