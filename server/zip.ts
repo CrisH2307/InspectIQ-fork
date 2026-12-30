@@ -14,7 +14,7 @@ export function unzip(file: Buffer, wanted: RegExp, limit: number): Record<strin
   let at = file.readUInt32LE(end + 16)
   for (let count = file.readUInt16LE(end + 10); count > 0; count--) {
     if (file.readUInt32LE(at) !== ENTRY) throw new Error('Damaged zip file')
-    const [method, size, name, extra, comment] = [file.readUInt16LE(at + 10), file.readUInt32LE(at + 20), file.readUInt16LE(at + 28), file.readUInt16LE(at + 30), file.readUInt16LE(at + 32)]
+    const [method, check, size, length, name, extra, comment] = [file.readUInt16LE(at + 10), file.readUInt32LE(at + 16), file.readUInt32LE(at + 20), file.readUInt32LE(at + 24), file.readUInt16LE(at + 28), file.readUInt16LE(at + 30), file.readUInt16LE(at + 32)]
     const start = file.readUInt32LE(at + 42)
     const path = file.toString('utf8', at + 46, at + 46 + name)
     at += 46 + name + extra + comment
@@ -26,6 +26,8 @@ export function unzip(file: Buffer, wanted: RegExp, limit: number): Record<strin
     if (left < 1) throw new RangeError('Too large')
     const content = method === 0 ? packed : inflateRawSync(packed, { maxOutputLength: left })
     if (content.length > left) throw new RangeError('Too large')
+    // A flipped digit can still be a readable rating.
+    if (content.length !== length || crc32(content) !== check) throw new Error('Damaged zip file')
     left -= content.length
     files[path] = content
   }
