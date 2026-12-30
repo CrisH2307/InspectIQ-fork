@@ -9,12 +9,14 @@ ratings are compared.
 | Path | Responsibility |
 |---|---|
 | `server/store.ts` | SQLite persistence (`node:sqlite`, file in `var/`), photo files, change notifications. One running app owns the folder at a time |
+| `server/workbook.ts` | Opens one tab in a separate thread, one at a time, with limits on size, memory and time |
+| `server/zip.ts` | Unpacks an `.xlsx` up to a fixed size |
 | `server/import.ts` | Reads the workbook into items. Match by item ID, never by row order |
 | `server/api.ts` | The routes below. Validates input and calls the other modules |
 | `server/ai/` | Label suggestions and photo checks through a local Ollama model |
 | `server/report.ts` | `renderReport(inspection, photos, options)` returns one self-contained HTML string |
 | `src/` | Field entry, desktop review and the maintenance list |
-| `tests/` | Unit tests. `tests/e2e/` holds the browser tests |
+| `tests/` | Unit tests. `tests/e2e/` opens and prints the report. It needs Google Chrome, so it has its own command, `npm run test:browser` |
 
 ### Functions other modules rely on
 
@@ -56,7 +58,7 @@ Errors are `{ "error": "sentence a manager can act on" }` with a 4xx or 5xx stat
 |---|---|---|
 | `GET /api/inspection` | | `Inspection` or `null` |
 | `GET /api/events` | | Server-sent events. Sends `change` after every save |
-| `POST /api/import?unit=&moveInDate=&moveOutDate=&inspectionId=` | raw `.xlsx` | `Inspection`. See Import below |
+| `POST /api/import?unit=&moveInDate=&moveOutDate=&fictional=&inspectionId=` | raw `.xlsx` | `Inspection`. See Import below |
 | `POST /api/import/sample` | `{ inspectionId }` | The same, from `data/sample-data.xlsx` |
 | `POST /api/practice` | `{ exceptRooms: string[], inspectionId }` | `Inspection`. Fills items from the sample Move-out tab and marks them `practice`. Leaves out any item with a move-out record, move-out photo, photo check or decision |
 | `POST /api/items` | `{ room, name, age, rating, note, inspectionId }` | `Item` |
@@ -74,16 +76,17 @@ Errors are `{ "error": "sentence a manager can act on" }` with a 4xx or 5xx stat
 
 ## Import
 
-Items come from the Move-in tab. The Move-out tab is never read here.
+Items come from the Move-in tab. The Move-out tab is never opened here.
 
-The unit, both dates and whether the apartment is made up come from the text of the `Read first` tab, for
-example "apartment 210 at Maple Court. The tenant moved in on 2024-09-01 and left on 2026-12-15." The unit is
-shown as "Maple Court 210". The query parameters fill in anything the tab does not give, and win when both are
-present. If a value is still missing, or a date is not a real calendar date, or move-out is not after move-in,
-the import is refused with 422 and `{ error, missing: ("unit" | "moveInDate" | "moveOutDate")[] }`, so the screen
-can ask for it. Nothing is guessed and the previous inspection is kept.
+The unit, both dates and whether the apartment is made up are never read from the workbook, where they stand in free text
+that is easy to misread. The query parameters give them, and `fictional` is `true` or `false`. For the sample they are
+fixed in the code.
 
-`fictional` is true when that tab says the apartment or tenant is made up. No later edit changes it.
+If one is missing, a date is not a real calendar date, or move-out is not after move-in, the import is refused with 422
+and `{ error, missing: ("unit" | "moveInDate" | "moveOutDate" | "fictional")[] }`. The same happens when `fictional` is
+`false` but the `Read first` tab has any text, because the sample says there that it is made up, or when at least half of the sample's
+own results are in the workbook. The previous inspection is kept. No later edit
+changes `fictional`.
 
 ## Rules every module keeps
 
