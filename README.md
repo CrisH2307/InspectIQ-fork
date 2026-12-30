@@ -1,10 +1,10 @@
 # InspectIQ
 
-Compares an apartment at move-in and move-out. A property manager records the move-out on a phone, reviews
-what changed at a desk, and exports a report. AI suggests a label for anything that got worse. The manager
-makes the final call.
+Compares an apartment at move-in and move-out. A property manager records the move-out on a phone, reviews what
+changed at a desk, and exports a report. For anything that got worse, AI suggests normal wear, damage or
+maintenance and says why. The manager makes the final call.
 
-Work in progress. So far the repository holds the shared data model, the comparison rules and a starter server.
+It does not decide who pays and does not give legal advice.
 
 ## Run it
 
@@ -15,10 +15,41 @@ npm install
 npm start
 ```
 
-Then open http://localhost:5180. Only this computer can connect.
+Open http://localhost:5180 and choose the sample apartment, or load your own `.xlsx` workbook and fill in its unit and dates.
 
 To use a phone on the same Wi-Fi, run `npm run share` instead and open the address it prints. There is no
 sign-in, so anyone on that network can open it while it runs.
+
+## Turn on the AI
+
+The AI runs on your own computer through [Ollama](https://ollama.com). No account or key is needed, and notes and
+photos are not sent to an online service. Install Ollama, then download the model once:
+
+```
+ollama pull qwen3.5:9b
+```
+
+It was tested on a graphics card with 12 GB of memory. Set `AI_MODEL` to use another Ollama model that can read
+images. Without Ollama everything else still works, and the manager picks each label by hand.
+
+## How it decides
+
+- **What changed** comes from comparing the two ratings, never from AI. A missing rating means the item cannot be
+  compared, not that it is fine.
+- **Same rating, new note:** the item is still sent to the manager, because a new problem can hide behind an
+  unchanged number.
+- **Suggested labels** come from the notes, ratings, age and dates. Each one names the facts it used, and a reply
+  that names a fact the record does not have is rejected.
+- **Unsafe items** (rating 1) are always urgent, whatever the AI says. The manager can change it.
+- **Photo comparison** only asks a person to look again. It misses changes and sometimes reports ones that are not
+  there. See `evals/results.md`.
+- **The report** prints only labels a person chose.
+
+## Sample data and photos
+
+The apartment, tenant and records in `data/sample-data.xlsx` are made up. Move-out records filled from the workbook
+instead of a walkthrough are marked as sample data, on screen and in the report. Photo credits are in
+`photos/README.md`.
 
 ## Check it
 
@@ -28,3 +59,5 @@ npm run test:browser   # opens and prints a report with Google Chrome, which mus
 npm run typecheck
 npm run lint
 ```
+
+With Ollama running, `node evals/run.ts` measures the suggested labels again.
