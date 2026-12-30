@@ -14,7 +14,7 @@ ratings are compared.
 | `server/ai/` | Label suggestions and photo checks through a local Ollama model |
 | `server/report.ts` | `renderReport(inspection, photos, options)` returns one self-contained HTML string |
 | `src/` | Field entry, desktop review and the maintenance list |
-| `tests/` | Unit tests. `tests/e2e/` holds the browser tests |
+| `tests/` | Unit tests. `tests/e2e/` opens and prints the report. It needs Google Chrome, so it has its own command, `npm run test:browser` |
 
 ### Functions other modules rely on
 

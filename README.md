@@ -24,6 +24,7 @@ sign-in, so anyone on that network can open it while it runs.
 
 ```
 npm test
+npm run test:browser   # opens and prints a report with Google Chrome, which must be installed
 npm run typecheck
 npm run lint
 ```

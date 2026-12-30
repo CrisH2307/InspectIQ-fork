@@ -11,7 +11,8 @@
     "build": "vite build",
     "start": "npm run build && node server/main.ts",
     "share": "npm run build && node server/main.ts --lan",
-    "test": "vitest run",
+    "test": "vitest run --exclude \"tests/e2e/**\"",
+    "test:browser": "vitest run tests/e2e",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
@@ -32,6 +33,7 @@
     "@vitejs/plugin-react": "^6.4.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "pdfjs-dist": "^6.5.438",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.79.0",
     "vite": "^8.4.6",
