@@ -91,7 +91,8 @@ changes `fictional`.
 ## Rules every module keeps
 
 - A missing rating stays missing. Say why the item cannot be compared.
-- Only an item whose rating dropped gets a label. An improvement is shown without one.
+- An item whose rating dropped must get a label, and only these get an AI suggestion. The manager may also label an item that was
+  flagged for another reason, such as a new chip at an unchanged rating. An improvement is shown without a label.
 - An unchanged rating can still need review, because of a new note or a photo check.
 - An inspected item with no move-in rating needs review when it has a move-out note. It never gets a suggested label.
 - Changing the move-out record or a photo clears that item's suggestion, photo check and decision when they relied on it.

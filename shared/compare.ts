@@ -22,7 +22,7 @@ export function compare({ moveIn, moveOut }: Observed): Change {
   return { kind: to < from ? 'worse' : to > from ? 'better' : 'same', from, to }
 }
 
-/** Only an item whose rating dropped gets a wear, damage or maintenance label. */
+/** An item whose rating dropped must get a wear, damage or maintenance label. The AI only suggests one here. */
 export const needsLabel = (item: Observed) => compare(item).kind === 'worse'
 
 /** Ignores capitals, spacing, a final full stop and a leading age remark, which describes no defect. */
@@ -67,6 +67,13 @@ export function reviewReasons(item: Item): string[] {
   if (hasOpenConflict(item)) reasons.push(photoCheck!.conflict!)
   return reasons
 }
+
+/**
+ * Whether the manager may choose a label: the rating dropped, or something else was flagged, such as a new chip at the same rating.
+ * A label chosen for a photo conflict stays valid when a later check sees nothing.
+ */
+export const canLabel = (item: Item) => needsLabel(item) || (compare(item).kind !== 'better'
+  && (reviewReasons({ ...item, decision: null }).length > 0 || !!(item.decision?.label && item.decision.photoCheckId)))
 
 /** Whether every field the AI cites exists and has something in it. At least one is needed. */
 export function hasEvidence({ moveIn, moveOut }: Item, refs: readonly EvidenceRef[]): boolean {

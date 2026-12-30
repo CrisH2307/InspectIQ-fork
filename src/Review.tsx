@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { compare, effectiveUrgency, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
+import { canLabel, compare, effectiveUrgency, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
 import { LABELS, URGENCIES, type Decision, type EvidenceRef, type Inspection, type Item, type Label, type Phase, type Urgency } from '../shared/types.ts'
 import { canSuggest, checkAi, decide, inspectionKey, isWide, runAi, stopAi, useSticky, useStore } from './store.ts'
 import { byRoom, capital, CHANGES, ChangeTag, day, Icon, isUrgent, Photos, plural, PracticeTag, Problem, ratingText, ReportLinks, Tag, time, UrgentTag, useAction } from './ui.tsx'
@@ -145,7 +145,7 @@ function Detail({ inspection, item, next }: { inspection: Inspection; item: Item
           : <section className="panel"><h3>{change.kind === 'pending' ? 'Not recorded yet' : 'No decision needed'}</h3>
             {change.kind === 'pending'
               ? <a href={`#/walkthrough/${item.id}`}>Record it in the walkthrough</a>
-              : <p>Only items that got worse need a label.</p>}
+              : <p>Nothing on this item was flagged.</p>}
           </section>}
         {next && <a className="button" href={`#/review/${next.id}`}>Next to decide: {next.name}, {next.room}<Icon name="next" /></a>}
       </div>
@@ -267,7 +267,7 @@ function Decide({ inspection, item, reasons }: { inspection: Inspection; item: I
         })
       }}>
         <fieldset><legend>Label</legend>
-          {LABELS.map(l => <Option key={l} name="label" text={capital(l)} checked={label === l} onChoose={() => setChoice({ ...choice, label: l })} />)}
+          {canLabel(item) && LABELS.map(l => <Option key={l} name="label" text={capital(l)} checked={label === l} onChoose={() => setChoice({ ...choice, label: l })} />)}
           {!declined && <Option name="label" text="No label needed" checked={label === null} onChoose={() => setChoice({ ...choice, label: null })} />}
         </fieldset>
         <fieldset><legend>Urgency</legend>

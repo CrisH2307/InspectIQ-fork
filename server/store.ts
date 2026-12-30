@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { hasEvidence, hasOpenConflict, needsLabel } from '../shared/compare.ts'
+import { canLabel, hasEvidence, hasOpenConflict, needsLabel } from '../shared/compare.ts'
 import type { AiFailure, Decision, Inspection, Item, MoveIn, MoveOut, Photo, PhotoCheck, Suggestion } from '../shared/types.ts'
 
 /** A problem the manager can act on. The message is shown on screen as it is. */
@@ -438,7 +438,7 @@ export function openStore(directory: string): Store & { close(): void } {
         throw new UserError(409, 'The photo check changed since this was opened. Look at it again, then decide.')
       }
       if (needsLabel(item) && !label) throw new UserError(422, 'This item got worse. Choose normal wear, damage or maintenance.')
-      if (!needsLabel(item) && label) throw new UserError(422, 'Only an item whose rating dropped gets a label.')
+      if (label && !canLabel(item)) throw new UserError(422, 'Nothing was flagged on this item, so there is nothing to label.')
       const decision: Decision = {
         label, urgency, reason: blankToNull(reason), suggestion: item.suggestion, photoCheckId, decidedAt: now(),
       }
