@@ -26,7 +26,7 @@ if (!status.ready) throw new Error(status.problem!)
 // Counting requests shows which items needed the retry without changing suggestLabel.
 let requests = 0
 const realFetch = globalThis.fetch
-globalThis.fetch = (...call) => { requests++; return realFetch(...call) }
+globalThis.fetch = (...call) => { if (String(call[0]).endsWith('/api/chat')) requests++; return realFetch(...call) }
 
 const toItem = (c: Case, id: number): Item => ({
   id, revision: 'r', room: c.room, name: c.name,
