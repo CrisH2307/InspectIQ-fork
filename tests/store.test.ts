@@ -523,13 +523,21 @@ describe('rules', () => {
     expect(door().moveOut.status).toBe('unentered')
   })
 
-  it('requires a label for a decline and refuses one otherwise', () => {
+  it('accepts a label when a new note is flagged at an unchanged rating', () => {
+    record(7, { ...worse, rating: 4, note: 'New chip' })
+    expect(reviewReasons(door())).toHaveLength(1)
+    expect(reviewReasons(decide(7, damage))).toEqual([])
+    expect(door().decision).toMatchObject({ label: 'damage' })
+    expect(decide(7, { ...damage, label: 'normal wear' }).decision).toMatchObject({ label: 'normal wear' })
+  })
+
+  it('requires a label for a decline and refuses one when nothing was flagged', () => {
     record(7, worse)
     expect(() => decide(7, { ...damage, label: null })).toThrow('got worse')
-    record(7, { ...worse, rating: 4 })
-    expect(() => decide(7, damage)).toThrow('rating dropped')
+    record(7, { ...worse, rating: 4, note: null })
+    expect(() => decide(7, damage)).toThrow('nothing to label')
     expect(decide(7, { ...damage, label: null }).decision).toMatchObject({ label: null })
-    expect(() => decide(2, damage)).toThrow('rating dropped')
+    expect(() => decide(2, damage)).toThrow('nothing to label')
   })
 
   it('refuses a decision about a suggestion that is no longer current', () => {

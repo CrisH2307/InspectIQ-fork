@@ -58,6 +58,10 @@ describe('items', () => {
     sink.moveOut.note = 'New chip'
     expect(row(await render([sink], true), 1)).toContain('has not reviewed it yet')
     expect(row(await render([{ ...sink, decision: decided(null) }]), 1)).toContain('decided no label is needed')
+    const labelled = await render([{ ...sink, decision: decided('damage') }])
+    expect(labelled).toContain('Status: <strong>Final</strong>')
+    expect(labelled).toContain('<dt>Damage</dt><dd>1</dd>')
+    expect(row(labelled, 1)).toContain('reviewed it and chose damage')
   })
 })
 
@@ -419,7 +423,7 @@ it('never prints or counts a label on an item that did not get worse', async () 
     expect(html).toContain('<dt>Maintenance</dt><dd>0</dd>')
     expect(html).not.toContain('Stray words')
     expect(html).toContain('Status: <strong>Draft</strong>')
-    expect(row(html, 1)).toContain('left out because the rating did not drop')
+    expect(row(html, 1)).toContain('left out because nothing on this item calls for one')
   }
 })
 

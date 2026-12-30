@@ -101,6 +101,19 @@ it('goes from the move-in record to a corrected label and a final report', async
   expect(problems).toEqual([])
 })
 
+it('labels a new defect at an unchanged rating, and offers no label where nothing changed', async () => {
+  await open('#/walkthrough/16')
+  await rate(4)
+  await phone.getByLabel('Note', { exact: true }).fill('New chip on the edge')
+  await saved()
+  await open('#/review/16')
+  await phone.getByRole('radio', { name: 'Damage' }).check()
+  await phone.getByRole('button', { name: 'Confirm final label' }).click()
+  await phone.getByText('Confirmed by the manager').waitFor()
+  expect(store.get()!.items.find(i => i.id === 16)!.decision).toMatchObject({ label: 'damage' })
+  expect(problems).toEqual([])
+})
+
 it('does not open the final report while this device holds an unsaved entry', async () => {
   for (const { id, moveIn } of store.get()!.items) {
     store.recordMoveOut(id, { inspectionId: store.get()!.id, basedOn: null, status: 'inspected', rating: moveIn.rating ?? 4, note: null, skipReason: null })

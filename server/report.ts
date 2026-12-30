@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import { compare, effectiveUrgency, hasEvidence, hasNewNoteAtSameRating, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
+import { canLabel, compare, effectiveUrgency, hasEvidence, hasNewNoteAtSameRating, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
 import type { Decision, EvidenceRef, Inspection, Item, Phase, Photo, PhotoCheck, Rating, Suggestion, Urgency } from '../shared/types.ts'
 import { LABELS, URGENCIES } from '../shared/types.ts'
 
@@ -123,8 +123,8 @@ function checkRecords(item: Item, files: Photos): Checked {
     decision = null
   }
   if (decision?.photoCheckId && !item.photoCheck) problems.push('The photo check behind the saved decision is missing. Review this item again.')
-  if (decision && (decision.label || decision.suggestion) && !needsLabel({ ...item, moveOut })) {
-    problems.push('A saved label was left out because the rating did not drop. Review this item again.')
+  if (decision && ((decision.label && !canLabel({ ...item, moveOut, photoCheck, decision })) || (decision.suggestion && !needsLabel({ ...item, moveOut })))) {
+    problems.push('A saved label was left out because nothing on this item calls for one. Review this item again.')
     decision = null
   }
   if (decision?.suggestion && decision.suggestion.itemId !== item.id) {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import readXlsx from 'read-excel-file/node'
 import { describe, expect, it } from 'vitest'
-import { compare, effectiveUrgency, hasNewNoteAtSameRating, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
+import { compare, effectiveUrgency, hasNewNoteAtSameRating, canLabel, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
 import type { Item, Rating } from '../shared/types.ts'
 
 function item(from: Rating | null, to: Rating | null, inNote: string | null = null, outNote: string | null = null): Item {
@@ -99,6 +99,23 @@ describe('review reasons', () => {
     expect(reviewReasons(walls)).toEqual(['No move-in rating to compare with. Check what the move-out note describes.'])
     expect(needsLabel(walls)).toBe(false)
     expect(reviewReasons({ ...walls, decision: decided(null) })).toEqual([])
+  })
+
+  it('allows a label on a decline or a flagged item, and on nothing else', () => {
+    const chipped = item(4, 4, null, 'New chip')
+    expect(canLabel(item(5, 2))).toBe(true)
+    expect(canLabel(chipped)).toBe(true)
+    expect(canLabel({ ...chipped, decision: decided(null) })).toBe(true)
+    expect(canLabel(item(null, 3, 'Not checked', 'Three dents'))).toBe(true)
+    expect(canLabel(item(3, 3, 'Light scratches', 'Light scratches'))).toBe(false)
+    expect(canLabel(item(4, null, null, 'Locked'))).toBe(false)
+    expect(canLabel(item(2, 5, null, 'Replaced'))).toBe(false)
+  })
+
+  it('keeps a label chosen for a photo conflict after a later check sees nothing', () => {
+    const photoCheck = { id: 'new', itemId: 1, outcome: 'no difference' as const, observations: [], uncertainty: null, conflict: null, model: 'test', photoIds: ['a', 'b'] as [string, string], createdAt: '' }
+    expect(canLabel({ ...item(4, 4), photoCheck, decision: { ...decided('damage'), photoCheckId: 'old' } })).toBe(true)
+    expect(canLabel({ ...item(4, 4), photoCheck })).toBe(false)
   })
 
   it('stays quiet when an item was skipped or has no note', () => {
