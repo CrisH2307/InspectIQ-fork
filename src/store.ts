@@ -33,7 +33,7 @@ async function api<T>(method: string, path: string, body?: unknown, signal?: Abo
 }
 
 export interface PickedPhoto { file: File; source: string; simulated: boolean }
-export interface Upload { /** The apartment on screen when the photo was picked. A retry must not land in another one. */ inspectionId: string; /** The photo it takes the place of, if any. */ replaces: string | null; file: File; url: string; source: string; simulated: boolean; error: string | null }
+export interface Upload { /** The apartment on screen when the photo was picked. A retry must not land in another one. */ inspectionId: string; /** The photo it takes the place of, if any. */ replaces: string | null; file: File; url: string; source: string; simulated: boolean; error: string | null; /** The server never answered, so sending it again may work. */ unsent?: boolean }
 interface AiRun { kind: 'suggest' | 'photo-check'; id: number; done: number; total: number; stopping: boolean }
 
 export const state = {
@@ -136,11 +136,21 @@ function replaceInspection(inspection: Inspection) {
   emit()
 }
 
+/** Sends what a lost connection left behind. A photo the server refused stays for the manager to decide on. */
+function resend() {
+  drafts.retry()
+  for (const [key, upload] of [...state.uploads]) {
+    if (!upload.error || !upload.unsent) continue
+    const [id, phase] = key.split('/') as [string, Phase]
+    void sendPhoto(Number(id), phase, upload)
+  }
+}
+
 export function connect() {
   void refresh()
   const events = new EventSource('/api/events')
   const online = (value: boolean) => { if (state.online !== value) { state.online = value; emit() } }
-  events.onopen = () => { online(true); void refresh(); drafts.retry() }
+  events.onopen = () => { online(true); void refresh(); resend() }
   // The contract does not say whether `change` is the event name or its data, so both work.
   events.onmessage = () => void refresh()
   events.addEventListener('change', () => void refresh())
@@ -153,6 +163,8 @@ export function connect() {
 
 // Phones freeze background tabs, which can drop events.
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh() })
+// The event stream can survive a short drop, so its reopening is not enough to notice that the connection is back.
+window.addEventListener('online', () => { void refresh(); resend() })
 window.addEventListener('beforeunload', e => { if (state.uploads.size || state.picks.size) e.preventDefault() })
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -186,7 +198,7 @@ export async function sendPhoto(id: number, phase: Phase, photo: Omit<Upload, 'u
   const key = `${id}/${phase}`
   const inspectionId = photo.inspectionId ?? state.inspection?.id ?? ''
   const replaces = photo.replaces !== undefined ? photo.replaces : find(id)?.photos.find(p => p.phase === phase)?.id ?? null
-  const upload: Upload = { ...photo, inspectionId, replaces, url: state.uploads.get(key)?.url ?? URL.createObjectURL(photo.file), error: null }
+  const upload: Upload = { ...photo, inspectionId, replaces, url: state.uploads.get(key)?.url ?? URL.createObjectURL(photo.file), error: null, unsent: false }
   state.uploads.set(key, upload)
   emit()
   try {
@@ -194,7 +206,7 @@ export async function sendPhoto(id: number, phase: Phase, photo: Omit<Upload, 'u
     await api('POST', `/items/${id}/photos?${query}`, photo.file)
   } catch (e) {
     if (state.uploads.get(key) !== upload) return
-    state.uploads.set(key, { ...upload, error: (e as Error).message })
+    state.uploads.set(key, { ...upload, error: (e as Error).message, unsent: e instanceof ApiError && e.status === 0 })
     if (e instanceof ApiError && e.status === 409) void refresh()
     return emit()
   }

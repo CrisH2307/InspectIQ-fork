@@ -169,6 +169,23 @@ it('keeps a chosen photo that was not added yet, and says so', async () => {
   expect(problems).toEqual([])
 })
 
+it('sends a waiting entry and photo by itself once the connection is back', async () => {
+  const buffer = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'teal' } }).jpeg().toBuffer()
+  await open('#/walkthrough/2')
+  await phone.context().setOffline(true)
+  await rate(2)
+  await phone.getByText('Not saved', { exact: true }).waitFor()
+  await phone.getByLabel(/^Take photo/).setInputFiles({ name: 'walls.jpg', mimeType: 'image/jpeg', buffer })
+  await phone.getByText('Photo not saved.').waitFor()
+  await phone.context().setOffline(false)
+  await saved()
+  await phone.getByText('Taken by the inspector').waitFor()
+  const { moveOut, photos } = store.get()!.items.find(i => i.id === 2)!
+  expect(moveOut.rating).toBe(2)
+  expect(photos).toHaveLength(1)
+  expect(problems).toEqual([])
+})
+
 it('explains an unreadable answer and a mistyped address instead of breaking', async () => {
   await open('#/walkthrough/add/%E0%A4%A')
   await phone.getByRole('heading', { name: 'Add an item' }).waitFor()
