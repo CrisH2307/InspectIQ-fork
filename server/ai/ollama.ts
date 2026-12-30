@@ -12,7 +12,25 @@ export interface Message {
 
 // Read on every call so the eval runner can switch models.
 export const modelName = () => process.env.AI_MODEL || 'qwen3.5:9b'
-const endpoint = (path: string) => new URL(path, process.env.OLLAMA_URL || 'http://127.0.0.1:11434')
+class NotLocal extends Error {}
+/** Notes and photos go here, so it has to be this computer. */
+function endpoint(path: string) {
+  const url = new URL(path, process.env.OLLAMA_URL || 'http://127.0.0.1:11434')
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new NotLocal('OLLAMA_URL points to another computer. The AI only runs on this one, for example http://127.0.0.1:11434.')
+  return url
+}
+/**
+ * Says why this model cannot be used, or null. Ollama can also pass requests on to models on other computers. It marks those in
+ * its own list, which is all this app can go by.
+ */
+async function modelProblem(model: string, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch(endpoint('/api/tags'), { redirect: 'error', signal })
+  if (!response.ok) throw new Error(`Ollama returned an error (${response.status}). Try again, or restart Ollama.`)
+  const { models } = await response.json() as { models: { name: string; remote_host?: string; remote_model?: string }[] }
+  const found = models.find(m => m.name === model || m.name === `${model}:latest`)
+  if (!found) return notPulled(model)
+  return found.remote_host || found.remote_model ? `The model ${model} runs on another computer. Notes and photos stay on this one, so choose a downloaded model.` : null
+}
 const notPulled = (model: string) => `The model ${model} is not downloaded. Get it with: ollama pull ${model}`
 
 // The GPU handles one request at a time, so calls wait for the one before them.
@@ -28,8 +46,11 @@ async function send(model: string, messages: Message[], format: object, signal?:
   signal?.throwIfAborted()
   const timeout = AbortSignal.timeout(REPLY_TIMEOUT)
   try {
+    const problem = await modelProblem(model, signal ? AbortSignal.any([signal, timeout]) : timeout)
+    if (problem) throw new Error(problem)
     const response = await fetch(endpoint('/api/chat'), {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       // num_predict stops a reply that never ends. A cut-off reply is invalid JSON and is retried.
       body: JSON.stringify({ model, messages, format, stream: false, think: false, options: { temperature: 0, num_ctx: 8192, num_predict: 2000 } }),
@@ -52,12 +73,9 @@ async function send(model: string, messages: Message[], format: object, signal?:
 export async function aiStatus(): Promise<{ ready: boolean; model: string; problem: string | null }> {
   const model = modelName()
   try {
-    const response = await fetch(endpoint('/api/tags'), { signal: AbortSignal.timeout(STATUS_TIMEOUT) })
-    if (!response.ok) throw new Error(`status ${response.status}`)
-    const { models } = await response.json() as { models: { name: string }[] }
-    const pulled = models.some(m => m.name === model || m.name === `${model}:latest`)
-    return { ready: pulled, model, problem: pulled ? null : notPulled(model) }
-  } catch {
-    return { ready: false, model, problem: NOT_RUNNING }
+    const problem = await modelProblem(model, AbortSignal.timeout(STATUS_TIMEOUT))
+    return { ready: !problem, model, problem }
+  } catch (error) {
+    return { ready: false, model, problem: error instanceof NotLocal ? error.message : NOT_RUNNING }
   }
 }

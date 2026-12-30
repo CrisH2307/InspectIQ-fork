@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { compare, effectiveUrgency, reviewReasons } from '../shared/compare.ts'
 import type { Inspection, Item, Phase, Rating } from '../shared/types.ts'
-import { drafts, dropUpload, hasPick, isUnsaved, removePhoto, reportRefusal, sendPhoto, setPick, useStore } from './store.ts'
+import { drafts, dropUpload, hasNewItem, hasPick, failedUpload, isUnsaved, newId, pickPhoto, removePhoto, reportRefusal, sendPhoto, setPick, state, uploadOf, useStore } from './store.ts'
 
 export const RATINGS: readonly Rating[] = [1, 2, 3, 4, 5]
 const WORDS = { 1: 'Unsafe', 2: 'Poor', 3: 'Fair', 4: 'Good', 5: 'Excellent' }
@@ -69,6 +69,17 @@ export function Problem({ quiet, children }: { quiet?: boolean; children: ReactN
   return <div className="problem" role={quiet ? undefined : 'alert'}><Icon name="warning" /><div>{children}</div></div>
 }
 
+/** A failed decision stops mattering once the server turns out to have saved it. */
+export function useDecisionAction(item: Item) {
+  const { busy, error, run } = useAction()
+  const decidedAt = item.decision?.decidedAt ?? null
+  const [before, setBefore] = useState(decidedAt)
+  return {
+    busy, error: before !== decidedAt && !state.choices.has(item.id) ? null : error,
+    run: (action: () => Promise<unknown>) => { setBefore(decidedAt); return run(action) },
+  }
+}
+
 /** Runs an async action and keeps its state and error next to the control that started it. */
 export function useAction() {
   const [busy, setBusy] = useState(false)
@@ -107,6 +118,9 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
   const picked = picks.get(key)
   const upload = uploads.get(key)
   const photos = item.photos.filter(p => p.phase === phase)
+  const now = { replaces: photos[0]?.id ?? null, seenDecision: item.decision?.decidedAt ?? null }
+  // Sending the same thing again would be refused again, so the manager has to agree to what it replaces now.
+  const outdated = !!upload && (upload.replaces !== now.replaces || (!!item.decision && upload.seenDecision !== now.seenDecision))
 
   function picker(label: string, camera: boolean) {
     return (
@@ -117,9 +131,7 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
           onChange={e => {
             const file = e.target.files?.[0]
             e.target.value = ''
-            if (!file) return
-            if (camera) void sendPhoto(item.id, phase, { file, source: 'Taken by the inspector', simulated: false })
-            else setPick(key, { source: '', simulated: false, ...picked, file })
+            if (file) pickPhoto(item, phase, file, camera ? 'Taken by the inspector' : '')
           }} />
       </label>
     )
@@ -129,14 +141,14 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
     <div className="photos">
       {photos.map(photo => (
         <figure key={photo.id}>
-          <a href={`/api/photos/${photo.id}`} target="_blank" rel="noreferrer">
+          <a href={`#/photo/${photo.id}`} target="_blank" rel="noreferrer">
             <img src={`/api/photos/${photo.id}`} alt={`${item.name}, ${phaseName(phase)}. Open full size`} />
           </a>
           <figcaption>{photo.simulated && <Tag icon="image">Staged or generated</Tag>}{photo.source}</figcaption>
           {!upload && !picked && <div className="row">
             {phase === 'moveOut' && picker('Retake', true)}
             {picker('Replace', false)}
-            <ConfirmButton label="Remove" question="Remove this photo?" confirm="Remove photo" action={() => removePhoto(photo.id)} />
+            <ConfirmButton label="Remove" question={item.decision ? 'Remove this photo and the final label?' : 'Remove this photo?'} confirm="Remove photo" action={() => removePhoto(item, photo.id)} />
           </div>}
         </figure>
       ))}
@@ -152,6 +164,7 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
           setPick(key, null)
         }}>
           <p className="wrap">Add {picked.file.name}</p>
+          {item.decision && <p className="hint">This removes the final label.</p>}
           <label>Where the photo is from (optional)
             <input value={picked.source} onChange={e => setPick(key, { ...picked, source: e.target.value })} />
           </label>
@@ -162,10 +175,14 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
       {upload && (
         <figure>
           <img src={upload.url} alt={`${item.name}, ${phaseName(phase)}, not saved yet`} />
+          {upload.simulated && <Tag icon="image">Staged or generated</Tag>}
           {upload.error
             ? <><Problem>Photo not saved. {upload.error}</Problem>
+              {outdated && item.decision && <p className="hint">Adding it removes the final label.</p>}
               <div className="row">
-                <button type="button" className="primary" onClick={() => sendPhoto(item.id, phase, upload)}><Icon name="retry" />Retry</button>
+                {outdated || upload.refused
+                  ? <button type="button" className="primary" onClick={() => sendPhoto(item.id, phase, { ...upload, ...now, photoId: newId() })}>{photos.length ? 'Replace the photo above' : upload.refused ? 'Add it again' : 'Add it anyway'}</button>
+                  : <button type="button" className="primary" onClick={() => sendPhoto(item.id, phase, upload)}><Icon name="retry" />Retry</button>}
                 <button type="button" onClick={() => dropUpload(key)}>Discard photo</button>
               </div></>
             : <figcaption role="status">Saving photo</figcaption>}
@@ -175,13 +192,30 @@ export function Photos({ item, phase }: { item: Item; phase: Phase }) {
   )
 }
 
+/** One photo at full size. It opens inside the app, because the bare image file would not say that a photo is staged. */
+export function FullPhoto({ inspection, id }: { inspection: Inspection; id: string }) {
+  const item = inspection.items.find(i => i.photos.some(p => p.id === id))
+  const photo = item?.photos.find(p => p.id === id)
+  if (!item || !photo) return <h1 tabIndex={-1} data-focus>This photo was replaced or removed</h1>
+  return (
+    <>
+      <h1 tabIndex={-1} data-focus>{item.name}, {phaseName(photo.phase)}</h1>
+      <p>{photo.simulated && <Tag icon="image">Staged or generated</Tag>} {photo.source}</p>
+      <img className="full" src={`/api/photos/${id}`} alt={`${item.name}, ${phaseName(photo.phase)}`} />
+    </>
+  )
+}
+
 export function unfinished(inspection: Inspection) {
+  const { choices } = state
   return inspection.items.flatMap(item => {
     const pending = item.moveOut.status === 'unentered'
     const why = pending ? ['Not recorded yet.'] : reviewReasons(item)
     const unsaved = isUnsaved(item.id)
+    const undecided = choices.has(item.id)
+    if (undecided) why.unshift('A label change on this device is not confirmed.')
     if (unsaved) why.unshift('Not saved from this device yet.')
-    return why.length ? [{ item, unsaved, why: why.join(' '), href: `#/${pending || unsaved ? 'walkthrough' : 'review'}/${item.id}` }] : []
+    return why.length ? [{ item, unsaved: unsaved || undecided, why: why.join(' '), href: `#/${pending || unsaved ? 'walkthrough' : 'review'}/${item.id}` }] : []
   })
 }
 
@@ -189,35 +223,40 @@ export function ReportLinks({ inspection }: { inspection: Inspection }) {
   useStore()
   const [refusal, setRefusal] = useState<string | null>(null)
   const open = unfinished(inspection)
+  const adding = hasNewItem(inspection)
+  async function refuse() {
+    setRefusal(null)
+    const refused = adding || open.some(o => o.unsaved) ? 'Something on this device is not saved yet.' : await reportRefusal()
+    if (refused) setRefusal(refused)
+    else window.open('/api/report', '_blank', 'noopener')
+  }
   return (
     <div className="report">
       <div className="row">
-        <a className="button" href="/api/report" target="_blank" rel="noreferrer" onClick={async e => {
-          setRefusal(null)
-          if (!open.length) return
-          e.preventDefault()
-          const refused = open.some(o => o.unsaved) ? 'Something on this device is not saved yet.' : await reportRefusal()
-          if (refused) setRefusal(refused)
-          else window.open('/api/report', '_blank', 'noopener')
-        }}>Open final report</a>
+        {/* Only a finished inspection gets a link, because a link can be opened in a new tab without asking anything here. */}
+        {open.length || adding
+          ? <button type="button" onClick={refuse}>Open final report</button>
+          : <a className="button" href="/api/report" target="_blank" rel="noreferrer">Open final report</a>}
         <a className="button" href="/api/report?draft=1" target="_blank" rel="noreferrer">Open draft</a>
       </div>
       {refusal && <Problem>
-        <p><strong>The final report is not ready.</strong> {open.length ? 'Finish these first:' : refusal}</p>
-        {open.length > 0 && <ul className="unfinished">{open.map(({ item, why, href }) =>
-          <li key={item.id}><a href={href}>{item.room}: {item.name}</a> {why}</li>)}</ul>}
+        <p><strong>The final report is not ready.</strong> {open.length || adding ? 'Finish these first:' : refusal}</p>
+        {(open.length > 0 || adding) && <ul className="unfinished">{adding && <li><a href="#/walkthrough/add">New item</a> Not added yet. Add it, or cancel it.</li>}{open.map(({ item, why, href }) =>
+          <li key={item.id}><a href={href}>{item.room}: {item.name}</a> <PracticeTag item={item} /> {why}</li>)}</ul>}
         <button type="button" onClick={() => setRefusal(null)}>Close</button>
       </Problem>}
     </div>
   )
 }
 
-/** Unsaved work counts as done only while its save is on the way. */
+/** An entry counts as done while its save is on the way. A photo does not, because it can take long and be refused. */
 export function progress(item: Item): { done: boolean; why: string | null } {
   const slot = drafts.get(item.id)
   if (slot?.state === 'failed') return { done: false, why: 'Not saved' }
   if (slot?.state === 'conflict') return { done: false, why: 'Changed on another device' }
   if (slot?.state === 'incomplete') return { done: false, why: slot.draft.skipped ? 'Needs a reason' : 'Needs a rating' }
   if (hasPick(item.id)) return { done: false, why: 'Photo not added' }
+  if (failedUpload(item.id)) return { done: false, why: 'Photo not saved' }
+  if (uploadOf(item.id)) return { done: false, why: 'Saving photo' }
   return { done: slot !== undefined || item.moveOut.status !== 'unentered', why: null }
 }

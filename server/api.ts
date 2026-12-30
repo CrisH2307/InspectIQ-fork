@@ -50,7 +50,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], name: st
 }
 
 function flag(value: unknown, name: string): boolean {
-  if (value === undefined || value === '' || value === 'false' || value === '0') return false
+  if (value === 'false' || value === '0') return false
   if (value === 'true' || value === '1') return true
   throw invalid(`${name} must be true or false.`)
 }
@@ -101,6 +101,14 @@ function unfinished(items: Item[]): string[] {
   })
 }
 
+/** It becomes part of a file name, so nothing but a plain UUID will do. */
+function uuid(value: unknown): string {
+  // Only a page that was open since before an update leaves it out. Without it, a repeat could bring back a removed photo.
+  if (value === undefined) throw new UserError(422, 'This page is older than the app. Load it again, then add the photo again.')
+  if (typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) return value
+  throw new UserError(422, 'The photo id is not valid.')
+}
+
 /** Every route the app serves. docs/contract.md describes the full set. */
 export function createApi({ store, ai, report }: Services) {
   const api = Router()
@@ -130,6 +138,8 @@ export function createApi({ store, ai, report }: Services) {
   /** Runs a model and saves its result only if the item is still the one the model saw. Null when the browser went away. */
   async function runModel<T>(req: Request, res: Response, run: (item: Item, current: Inspection, signal: AbortSignal) => Promise<T>, save: (result: T, revision: string) => void) {
     const { current, item } = locate(req)
+    // The apartment may have been replaced before this arrived, and another one can use the same item number.
+    if (item.revision !== required(body(req).revision, 'item revision')) throw new UserError(409, 'This item changed in the meantime, so the AI was not asked. Look at it again.')
     const abort = new AbortController()
     res.on('close', () => abort.abort())
     let result: T
@@ -198,6 +208,7 @@ export function createApi({ store, ai, report }: Services) {
     res.json(store.recordMoveOut(item.id, {
       inspectionId: required(input.inspectionId, 'inspection id'), basedOn: text(input.basedOn, 'time of the last change'),
       status: oneOf(input.status, STATUSES, 'status'), rating: rating(input.rating), note: text(input.note, 'note'), skipReason: text(input.skipReason, 'skip reason'),
+      seenDecision: text(input.seenDecision, 'decision on screen'),
     }))
   })
 
@@ -205,6 +216,7 @@ export function createApi({ store, ai, report }: Services) {
     const { item } = locate(req)
     const photo = {
       inspectionId: required(req.query.inspectionId, 'inspection id'), replaces: text(req.query.replaces, 'photo id'), phase: oneOf(req.query.phase, PHASES, 'phase'), source: required(req.query.source, 'photo source'), simulated: flag(req.query.simulated, 'simulated'),
+      seenDecision: text(req.query.seenDecision, 'decision on screen'), photoId: uuid(req.query.photoId),
     }
     res.status(201).json(store.addPhoto(item.id, photo, await toJpeg(file(req, 'a photo'))))
   })
@@ -216,7 +228,7 @@ export function createApi({ store, ai, report }: Services) {
   })
 
   api.delete('/photos/:photoId', (req, res) => {
-    store.removePhoto(req.params.photoId)
+    store.removePhoto(req.params.photoId, text(req.query.seenDecision, 'decision on screen'))
     res.status(204).end()
   })
 
@@ -257,7 +269,15 @@ export function createApi({ store, ai, report }: Services) {
     const draft = req.query.draft === '1'
     const open = draft ? [] : unfinished(current.items)
     if (open.length) throw new UserError(409, `The report is not final yet. ${open.join(' ')}`)
-    res.type('html').send(await report(current, store.readPhoto, { draft }))
+    let changed = false
+    const stop = store.onChange(() => { changed = true })
+    try {
+      const page = await report(current, store.readPhoto, { draft })
+      if (changed && !draft) throw new UserError(409, 'Something changed while the report was being made. Open it again.')
+      res.type('html').send(page)
+    } finally {
+      stop()
+    }
   })
 
   api.post('/reset', (req, res) => {

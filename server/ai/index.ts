@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { needsLabel } from '../../shared/compare.ts'
+import { needsLabel, withoutNote } from '../../shared/compare.ts'
 import { LABELS, URGENCIES } from '../../shared/types.ts'
 import type { AiFailure, EvidenceRef, Item, Suggestion } from '../../shared/types.ts'
 import { ask, object, OPTIONAL, PLAIN, STRING, wrap } from './ask.ts'
 import { modelName } from './ollama.ts'
-import { ageInMonths, BadReply, checkNoPhotos, checkNumbers, evidenceRefs, monthsBetween, oneOf, optionalText, parseObject, sentence } from './validate.ts'
+import { ageInMonths, BadReply, checkNoPhotos, checkNumbers, checkRatingWords, evidenceRefs, monthsBetween, oneOf, optionalText, parseObject, sentence, usedRefs } from './validate.ts'
 import type { Tenancy } from './validate.ts'
 
 export { aiStatus } from './ollama.ts'
@@ -105,8 +105,16 @@ export async function suggestLabel(item: Item, tenancy: Tenancy, signal?: AbortS
       const value = result[field] ?? ''
       checkNumbers(field, value, item, tenancy)
       checkNoPhotos(field, value, item)
+      checkRatingWords(field, value, item)
+      result.evidence = usedRefs(value, item, tenancy, result.evidence)
     }
-    return result
+    if (moveOut.note?.trim()) return result
+    // With no note, anything the model says about the item's condition is invented. Its label stays, as a guess.
+    return {
+      ...result,
+      evidence: [...new Set<EvidenceRef>([...result.evidence, 'moveIn.rating', 'moveOut.rating'])],
+      ...withoutNote(item),
+    }
   }
 
   try {
@@ -114,7 +122,7 @@ export async function suggestLabel(item: Item, tenancy: Tenancy, signal?: AbortS
     return { id: randomUUID(), itemId: item.id, ...result, model, createdAt: new Date().toISOString() }
   } catch (error) {
     signal?.throwIfAborted()
-    if (error instanceof BadReply) return failed(`The AI gave no usable answer after two tries: ${error.message}. Choose the label yourself.`)
+    if (error instanceof BadReply) return failed(`The AI gave no usable answer after two tries: ${error.shown}. Choose the label yourself.`)
     return failed((error as Error).message)
   }
 }

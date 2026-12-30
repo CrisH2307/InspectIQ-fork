@@ -32,6 +32,10 @@ manager changes the label, and the report shows the manager's choice.
 
 ## 3. Demo script, about 2:30
 
+Before recording, record or fill every room except the Entrance, decide every item outside it, and add both photos to the
+sink. The workbook has no photos. The final report opens only when nothing is left to decide, so either decide the Entrance
+items and the sink before showing it, or open the draft and say that it is one.
+
 | Time | On screen | Say |
 |---|---|---|
 | 0:00 | Move-in record, by room | "A manager compares an apartment at two dates. Changes get missed, and wear gets mistaken for damage. This is the made-up apartment from the brief: 26 items, 7 rooms." |

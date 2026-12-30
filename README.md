@@ -27,7 +27,7 @@ sign-in, so anyone on that network can open it while it runs.
 ## Turn on the AI
 
 The AI runs on your own computer through [Ollama](https://ollama.com). No account or key is needed, and notes and
-photos are not sent to an online service. Install Ollama, then download the model once:
+photos are not sent to an online service. The app refuses to use an Ollama server on another computer, or a model that Ollama lists as running elsewhere. For that second check it has to trust Ollama's own list. Install Ollama, then download the model once:
 
 ```
 ollama pull qwen3.5:9b
@@ -42,12 +42,14 @@ images. Without Ollama everything else still works, and the manager picks each l
   compared, not that it is fine.
 - **Same rating, new note:** the item is still sent to the manager, because a new problem can hide behind an
   unchanged number.
-- **Suggested labels** come from the notes, ratings, age and dates. Each one names the facts it used, and a reply
-  that names a fact the record does not have is rejected.
+- **Suggested labels** come from the notes, ratings, age and dates. Each one names the record fields it used. Simple
+  checks reject a reply that cites an empty field, uses a number the item does not have, gives a wrong rating in a common
+  phrasing, or talks about payment or liability. They cannot catch every invented detail, so the screen shows the record
+  next to the reason and the manager checks it. `evals/results.md` lists replies that got through.
 - **Unsafe items** (rating 1) are always urgent, whatever the AI says. The manager can change it.
 - **Photo comparison** only asks a person to look again. It misses changes and sometimes reports ones that are not
   there. See `evals/results.md`.
-- **The report** prints only labels a person chose.
+- **The report** gives as final only labels a person chose. It can add which label the AI had suggested, as history.
 
 ## Sample data and photos
 

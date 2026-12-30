@@ -32,8 +32,7 @@ function photoSection(): string[] {
     '# Photo check results', '',
     'Real photos of one kitchen and a smoke alarm, plus controls. Two of the pairs are in `photos/`. The rest are not in this repository.', '',
     'Each pair was checked once on each of five near-identical versions of its photos: as uploaded, re-saved at JPEG quality 70 and 92, 1 percent cut off every side, and 2 percent cut off the top and right. Every version went through the same preparation as an upload in the app. A person would call all five the same, so any disagreement between them is the check being unstable.', '',
-    'An outcome counts only when it is right and, for a difference, names the part that changed. A false claim is a reported change to a part that did not change, or whose place is not in the second photo.', '',
-    'An earlier table here showed the same input three times, which was one sample and not three. On these 75 varied inputs that earlier version got 57 outcomes right and made a false claim in 16 checks.', '',
+    'An outcome counts only when it is right and, for a difference, names the part that changed. A false claim is a reported change to a part that did not change, or whose place is not in the second photo. Only the name of the part is checked, not what the check says happened to it, so read the claims too. The conflict flag is right when it is raised for a note the photos do not support, or for a real change that was seen and that the note leaves out.', '',
   ]
   for (const [model, rows] of Object.entries(read<Record<string, PhotoRow[]>>('photos.json', {}))) {
     const seconds = rows.map(r => r.seconds).sort((x, y) => x - y)

@@ -5,7 +5,7 @@ import { readSheet } from 'read-excel-file/node'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readMoveIn, readPractice, SAMPLE as SAMPLE_FILE, SAMPLE_DETAILS } from '../server/import.ts'
 import { openStore, UserError } from '../server/store.ts'
-import { zip } from '../server/zip.ts'
+import { unzip, zip } from '../server/zip.ts'
 import type { Inspection } from '../shared/types.ts'
 
 type Cell = string | number | null
@@ -48,6 +48,55 @@ beforeEach(() => {
 afterEach(() => {
   store.close()
   rmSync(directory, { recursive: true })
+})
+
+describe('a workbook that would lose a value', () => {
+  const file = (extra: string) => workbook({ 'Move-in': [HEADER, ROW] }, undefined, `<row r="3"><c r="A3"><v>2</v></c><c r="B3" t="inlineStr"><is><t>Hall</t></is></c><c r="C3" t="inlineStr"><is><t>Lock</t></is></c>${extra}</row>`)
+
+  it.each([
+    ['a formula without a saved result', '<c r="E3"><f>2+2</f></c>'],
+    ['a formula with an empty result', '<c r="E3"><f>2+2</f><v></v></c>'],
+    ['a text formula without a saved result', '<c r="F3" t="str"><f>CONCATENATE(B3,C3)</f></c>'],
+    ['an Excel error after an empty cell', '<c r="D3"/><c r="E3" t="e"><v>#REF!</v></c>'],
+    ['an Excel error', '<c r="E3" t="e"><v>#REF!</v></c>'],
+    ['an Excel error after a closing tag with a space', '<c r="D3"></c ><c r="E3" t="e"><v>#REF!</v></c>'],
+    ['a formula whose only value belongs to an extension', '<c r="E3"><f>2+2</f><extLst><ext xmlns:x="urn:x"><x:v>4</x:v></ext></extLst></c>'],
+    ['a formula with a value of another kind beside it', '<c r="E3"><f>2+2</f><x:v xmlns:x="urn:x">4</x:v></c>'],
+    ['an Excel error after a comment', '<c r="D3"><!-- </c> <c> --></c><c r="E3" t="e"><v>#REF!</v></c>'],
+  ])('is refused for %s', async (_name, cell) => {
+    const before = seed()
+    expect(await upload(file(cell))).toMatchObject({ status: 422, body: { error: expect.stringContaining('Replace formulas with their values') } })
+    expect(store.get()).toEqual(before)
+  })
+
+  it('is read when the formula has its result', async () => {
+    expect((await readMoveIn(file('<c r="E3"><f>2+2</f><v>4</v></c>'), REAL)).items[1]!.rating).toBe(4)
+  })
+
+  it('is refused when an extension has an attribute that could pass for the type of a cell', async () => {
+    const before = seed()
+    expect(await upload(file('<c r="E3" t="e" x:t="str" xmlns:x="urn:x"><v>#REF!</v></c>'))).toMatchObject({ status: 422 })
+    expect(store.get()).toEqual(before)
+  })
+
+  /** Puts a commented-out tab that points to the other tab's file in front of the real ones. */
+  const withComment = (book: Buffer, id: string) => {
+    const files = unzip(book, /./, 1e6)
+    files['xl/workbook.xml'] = Buffer.from(files['xl/workbook.xml']!.toString().replace('<sheets>', `<sheets><!-- <sheet name="Old" sheetId="9" r:id="${id}"/> -->`))
+    return zip(files)
+  }
+  it('is refused even when a commented-out tab comes before it', async () => {
+    const broken = '<row r="3"><c r="A3"><v>2</v></c><c r="B3" t="inlineStr"><is><t>Hall</t></is></c><c r="C3" t="inlineStr"><is><t>Lock</t></is></c><c r="E3" t="e"><v>#REF!</v></c></row>'
+    expect(await upload(withComment(workbook({ Other: [['x']], 'Move-in': [HEADER, ROW] }, undefined, broken), 'rId1'))).toMatchObject({ status: 422, body: { error: expect.stringContaining('Replace formulas with their values') } })
+    const intro = workbook({ 'Move-in': [HEADER, ROW], 'Read first': [] }, undefined, '<row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>')
+    expect(await upload(withComment(intro, 'rId1'))).toMatchObject({ status: 422, body: { missing: ['fictional'] } })
+  })
+
+  it('is refused when a rating was altered in the file', async () => {
+    const whole = Buffer.from(zip({ 'a.xml': Buffer.from('<v>4</v>') }))
+    whole[whole.indexOf('<v>4') + 3] = '5'.charCodeAt(0)
+    expect(() => unzip(whole, /xml/, 1000)).toThrow('Damaged')
+  })
 })
 
 /** The inspection that a refused workbook must leave alone. */
@@ -181,6 +230,15 @@ describe('the details the manager gives', () => {
     expect(await upload(book([ROW], intro))).toMatchObject({ status: 422, body: { missing: ['fictional'] } })
     expect(store.get()).toEqual(old)
     expect((await upload(book([ROW], intro), { ...REAL, fictional: 'true' })).body.fictional).toBe(true)
+  })
+
+  it.each([
+    ['a formula without a saved result', '<row r="1"><c r="A1"><f>"Made up"</f></c></row>'],
+    ['a value that belongs to an extension', '<row r="1"><c r="A1"><f>"Made up"</f><extLst><ext xmlns:x="urn:x"><x:v/></ext></extLst></c></row>'],
+    ['an Excel error', '<row r="1"><c r="A1" t="e"><v>#N/A</v></c></row>'],
+  ])('refuses the answer "real" when the Read first tab only has %s', async (_name, row) => {
+    const file = workbook({ 'Move-in': [HEADER, ROW], 'Read first': [] }, undefined, row)
+    expect(await upload(file)).toMatchObject({ status: 422, body: { missing: ['fictional'] } })
   })
 
   it('takes "real" when that tab is empty or missing', async () => {

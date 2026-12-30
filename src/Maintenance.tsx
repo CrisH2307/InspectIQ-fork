@@ -38,7 +38,7 @@ export function Maintenance({ inspection }: { inspection: Inspection }) {
                 : <Tag icon="pending">Not decided</Tag>}</dd></div>
             </dl>
             {item.photos.filter(p => p.phase === 'moveOut').map(p =>
-              <a key={p.id} href={`/api/photos/${p.id}`} target="_blank" rel="noreferrer">
+              <a key={p.id} href={`#/photo/${p.id}`} target="_blank" rel="noreferrer">
                 <img src={`/api/photos/${p.id}`} alt={`${item.name} at move-out. Open full size`} />
                 {p.simulated && <small>Staged or generated</small>}
               </a>)}

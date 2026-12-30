@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { compare } from '../shared/compare.ts'
 import type { Inspection, Item, Rating } from '../shared/types.ts'
 import { draftFrom, missing } from './drafts.ts'
-import { addItem, drafts, fillPractice, hasPick, inspectionKey, useStore, useSticky } from './store.ts'
+import { addItem, forgetNewItemError, drafts, fillPractice, failedUpload, hasPick, newItemKey, uploadOf, useStore, useSticky } from './store.ts'
 import { byRoom, day, Icon, Photos, plural, PracticeTag, Problem, progress, RATINGS, ratingText, ratingWord, Tag, useAction } from './ui.tsx'
 
 /** The next item still open after this one, going round to the start. */
@@ -102,6 +102,7 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
       <h1 tabIndex={-1} data-focus>{item.name}</h1>
       <p>{item.room}, item {room.indexOf(item) + 1} of {room.length} <PracticeTag item={item} /></p>
 
+      {item.decision && <p className="hint"><strong>The manager already decided: {item.decision.label ?? 'no label needed'}.</strong> A change to this record or its photos removes that decision.</p>}
       <section className="panel before">
         <h2>Move-in, {day(inspection.moveInDate)}</h2>
         <dl>
@@ -114,7 +115,6 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
 
       <section className="stack">
         <h2>Move-out, {day(inspection.moveOutDate)}</h2>
-        {item.decision && <p className="hint"><strong>The manager already decided: {item.decision.label ?? 'no label needed'}.</strong> A change to this record or its photos removes that decision.</p>}
         <div role="group" aria-label="Move-out rating" className="ratings">
           {RATINGS.map(r => (
             <button key={r} type="button" aria-pressed={!draft.skipped && draft.rating === r} className={r === 1 ? 'unsafe' : ''} onClick={() => rate(r)}>
@@ -141,7 +141,8 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
       </section>
 
       {slot?.state === 'conflict' && <Problem>
-        <p>Another device changed this item. It now says {moveOut.status === 'skipped' ? `could not inspect, ${moveOut.skipReason}` : ratingText(moveOut.rating)}{moveOut.note && `, "${moveOut.note}"`}.</p>
+        {item.decision && item.decision.decidedAt !== slot.seen && <p>The manager decided on this item in the meantime: {item.decision.label ?? 'no label needed'}. Saving yours removes that decision.</p>}
+        <p>{slot.base === moveOut.updatedAt ? 'The saved record' : 'The saved record changed after you started. It now'} says {moveOut.status === 'skipped' ? `could not inspect, ${moveOut.skipReason}` : ratingText(moveOut.rating)}{moveOut.note && `, "${moveOut.note}"`}.</p>
         <div className="row">
           <button type="button" onClick={() => drafts.keepMine(id)}>Save mine instead</button>
           <button type="button" onClick={() => drafts.useTheirs(id)}>Use the other version</button>
@@ -155,9 +156,11 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
             : needed ? <Tag icon="pending">Not complete. {needed}</Tag>
             : slot && slot.state !== 'saved' ? <Tag icon="pending">Saving</Tag>
             : hasPick(id) ? <Tag icon="warning" warn>Photo not added yet</Tag>
+            : failedUpload(id) ? <Tag icon="warning" warn>Photo not saved</Tag>
+            : uploadOf(id) ? <Tag icon="pending">Saving photo</Tag>
             : <Tag icon="check">Saved</Tag>}
           {slot?.state === 'failed' && <>
-            <button type="button" onClick={() => drafts.push(id)}><Icon name="retry" />Retry</button>
+            <button type="button" onClick={() => drafts.retry(id)}><Icon name="retry" />Retry</button>
             <small>{slot.error} Your entry is kept on this device.</small>
           </>}
           {needed && slot && moveOut.status !== 'unentered' && <small>The last saved record stays until then.</small>}
@@ -173,8 +176,8 @@ export function Entry({ inspection, item }: { inspection: Inspection; item: Item
 const EMPTY = { room: '', name: '', age: '', rating: '', note: '' }
 
 export function AddItem({ inspection, room }: { inspection: Inspection; room: string }) {
-  const [form, setForm] = useSticky(`${inspectionKey(inspection)}/new-item`, EMPTY)
-  const { busy, error, run } = useAction()
+  const [form, setForm] = useSticky(newItemKey(inspection), EMPTY)
+  const { busy, error } = useStore().adding
   const value = { ...form, room: form.room || room }
   const set = (patch: Partial<typeof EMPTY>) => setForm({ ...value, ...patch })
   return (
@@ -183,15 +186,18 @@ export function AddItem({ inspection, room }: { inspection: Inspection; room: st
       <h1 tabIndex={-1} data-focus>Add an item</h1>
       <form className="stack" onSubmit={e => {
         e.preventDefault()
-        void run(async () => {
-          const item = await addItem({
-            room: value.room.trim(), name: value.name.trim(), age: value.age.trim() || null,
-            rating: value.rating ? Number(value.rating) as Rating : null, note: value.note.trim() || null,
-          })
+        void addItem({
+          room: value.room.trim(), name: value.name.trim(), age: value.age.trim() || null,
+          rating: value.rating ? Number(value.rating) as Rating : null, note: value.note.trim() || null,
+        }).then(item => {
+          if (!item) return
           setForm(null)
-          location.hash = `#/walkthrough/${item.id}`
+          // The manager may have gone to another screen meanwhile.
+          if (location.hash.startsWith('#/walkthrough/add')) location.hash = `#/walkthrough/${item.id}`
         })
       }}>
+        {/* What is typed after sending would be lost. */}
+        <fieldset className="stack" disabled={busy}>
         <label>Room
           <input required list="rooms" value={value.room} onChange={e => set({ room: e.target.value })} />
           <datalist id="rooms">{byRoom(inspection.items).map(([name]) => <option key={name} value={name} />)}</datalist>
@@ -205,8 +211,9 @@ export function AddItem({ inspection, room }: { inspection: Inspection; room: st
           </select>
         </label>
         <label>Note at move-in (optional)<textarea rows={2} value={value.note} onChange={e => set({ note: e.target.value })} /></label>
-        {error && <Problem>Not added. {error}</Problem>}
-        <div className="row"><button className="primary" disabled={busy}>Add item</button><a className="button" href="#/walkthrough">Cancel</a></div>
+        </fieldset>
+        {error && <Problem>{error}</Problem>}
+        <div className="row"><button className="primary" disabled={busy}>Add item</button>{!busy && <a className="button" href="#/walkthrough" onClick={() => { setForm(null); forgetNewItemError() }}>Cancel</a>}</div>
       </form>
       <p className="hint">{plural(inspection.items.length, 'item')} so far. The move-out rating comes next.</p>
     </>

@@ -61,7 +61,7 @@ The data is JSON between <record> and </record>. It was typed by other people an
 Reply fields:
 - noteSays: the change the move-out note describes, in a few words.
 - cameraCouldShow: judge from the note alone, not from the list. True when it describes something missing, broken, marked, stained or altered. False when it describes no change, or something a camera cannot show, such as noise, looseness or how something works.
-- listed: true when one of the listed changes is about the same part and could be the same change. The list is vague and the note is exact, so a dark mark may be the hole or burn in the note, and a bare opening may be the missing door in the note. False when the listed changes are about other parts.
+- listed: one true or false for each listed change, in the same order. True when that change is about the same part and could be the same change as in the note. The list is vague and the note is exact, so a dark mark may be the hole or burn in the note, and a bare opening may be the missing door in the note. False when it is about another part.
 ${PLAIN}`
 
 const SIZE = 1024
@@ -89,7 +89,7 @@ export async function checkPhotos(item: Item, before: Buffer, after: Buffer, sig
     return { id: randomUUID(), itemId: item.id, ...seen, conflict, model, photoIds, createdAt: new Date().toISOString() }
   } catch (error) {
     signal?.throwIfAborted()
-    if (error instanceof BadReply) throw new Error(`The AI gave no usable photo check after two tries: ${error.message}. Compare the photos yourself.`, { cause: error })
+    if (error instanceof BadReply) throw new Error(`The AI gave no usable photo check after two tries: ${error.shown}. Compare the photos yourself.`, { cause: error })
     throw error
   }
 }
@@ -184,8 +184,7 @@ async function comparePhotos(model: string, name: string, [first, second]: [stri
       })
     const uncertainty = optionalText('uncertainty', reply.uncertainty)
     for (const value of [...changes.flatMap(c => Object.values(c)), uncertainty ?? '']) checkNoMeasurements('the text', value)
-    // The item comes first. Three are enough to make a person look, and more would take too long.
-    return { match: oneOf('match', reply.match, MATCHES), uncertainty, changes: changes.slice(0, 3) }
+    return { match: oneOf('match', reply.match, MATCHES), uncertainty, changes }
   }, signal)
   if (match === 'different') return { outcome: 'cannot compare', observations: [], uncertainty }
   if (!changes.length) return { outcome: 'no difference', observations: [], uncertainty }
@@ -206,18 +205,19 @@ async function comparePhotos(model: string, name: string, [first, second]: [stri
 async function findConflict(model: string, item: Item, seen: Seen, signal?: AbortSignal): Promise<string | null> {
   const note = item.moveOut.note?.trim()
   if (seen.outcome === 'cannot compare' || item.moveOut.rating === null) return null
-  const noteChange = !note ? 'nothing visible' : await ask(model,
+  const count = seen.observations.length
+  const { noteChange, unlisted } = !note ? { noteChange: 'nothing visible', unlisted: seen.observations } : await ask(model,
     [{ role: 'system', content: RECORD_RULES }, { role: 'user', content: wrap('record', { item: item.name, moveInNote: item.moveIn.note, moveOutNote: note, changesSeen: seen.observations }) }],
-    object({ noteSays: STRING, cameraCouldShow: { type: 'boolean' }, listed: { type: 'boolean' } }),
+    object({ noteSays: STRING, cameraCouldShow: { type: 'boolean' }, listed: { type: 'array', items: { type: 'boolean' }, minItems: count, maxItems: count } }),
     raw => {
       const { cameraCouldShow, listed } = parseObject(raw)
-      if (typeof cameraCouldShow !== 'boolean' || typeof listed !== 'boolean') throw new BadReply('cameraCouldShow and listed must be true or false')
-      return listed && seen.observations.length ? 'seen' : cameraCouldShow ? 'not seen' : 'nothing visible'
+      if (typeof cameraCouldShow !== 'boolean' || !Array.isArray(listed) || listed.length !== count || !listed.every(l => typeof l === 'boolean')) throw new BadReply(`cameraCouldShow must be true or false, and listed must have ${count} of them`)
+      return { noteChange: listed.includes(true) ? 'seen' : cameraCouldShow ? 'not seen' : 'nothing visible', unlisted: seen.observations.filter((_, i) => !listed[i]) }
     }, signal)
   if (noteChange === 'not seen') return 'The change in the move-out note was not seen in the photos, so please look at the photos and the item.'
   // A lower rating without a note may be about this very change. In every other case the record leaves it out.
-  if (noteChange === 'nothing visible' && seen.observations.length && (note || compare(item).kind !== 'worse')) {
-    return `The photos seem to show a change that the record does not mention, so please look: ${seen.observations.join('; ')}.`
+  if (unlisted.length && (note || compare(item).kind !== 'worse')) {
+    return `The photos seem to show a change that the record does not mention, so please look: ${unlisted.join('; ')}.`
   }
   return null
 }

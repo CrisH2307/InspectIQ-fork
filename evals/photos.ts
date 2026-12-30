@@ -91,6 +91,9 @@ const partOf = (observation: string) => observation.split(':')[0]!
 const status = await aiStatus()
 if (!status.ready) throw new Error(status.problem!)
 const only = args.only?.split(',')
+const strange = only?.filter(id => !PAIRS.some(p => p.id === id))
+if (strange?.length) throw new Error(`There is no pair called ${strange.join(', ')}.`)
+if (only && args.save) throw new Error('--save needs a run of every pair, so leave out --only.')
 const chosen = PAIRS.filter(p => !only || only.includes(p.id))
 
 const rows: PhotoRow[] = []
@@ -109,9 +112,11 @@ for (const { name: variant, change } of VARIANTS) for (const p of chosen) {
   const failed = typeof result === 'string'
   const outcomeOk = !failed && result.outcome === p.outcome && (!p.mentions || result.observations.some(o => p.mentions!.test(partOf(o))))
   const falseClaims = failed ? [] : result.observations.filter(o => ![p.mentions, p.alsoReal].some(real => real?.test(partOf(o))))
+  // The note covers the named part only, so another real change that was seen should be flagged.
+  const unnoted = !failed && !!p.after[1] && result.observations.some(o => !p.mentions?.test(partOf(o)) && p.alsoReal?.test(partOf(o)))
   const row: PhotoRow = {
     id: p.id, variant, falseClaims, tuned: p.tuned, what: p.what, expected: p.outcome, outcomeOk,
-    conflictOk: !failed && (result.conflict !== null) === p.conflict, seconds, date: new Date().toISOString().slice(0, 10),
+    conflictOk: !failed && (result.conflict !== null) === (p.conflict || unnoted), seconds, date: new Date().toISOString().slice(0, 10),
     outcome: failed ? 'failed' : result.outcome, said: failed ? [result] : result.observations, conflict: failed ? null : result.conflict,
   }
   rows.push(row)

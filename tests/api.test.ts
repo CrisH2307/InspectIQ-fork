@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -35,7 +36,7 @@ async function start() {
     checkPhotos: (item: Item) => run(photoCheck(item)),
     aiStatus: async () => ({ ready: true, model: 'fake', problem: null }),
   }
-  server = createServer(express().use('/api', createApi({ store, ai, report: async (_inspection, _read, { draft }) => `<p>draft ${draft}</p>` })))
+  server = createServer(express().use('/api', createApi({ store, ai, report: async (_inspection, _read, { draft }) => { await whileRunning(); return `<p>draft ${draft}</p>` } })))
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   port = (server.address() as AddressInfo).port
 }
@@ -60,7 +61,7 @@ const url = (path: string) => `http://127.0.0.1:${port}/api${path}`
 function context(path: string) {
   const inspection = store.get()
   const item = inspection?.items.find(i => String(i.id) === path.split('/')[2])
-  return { inspectionId: inspection?.id ?? null, basedOn: item?.moveOut.updatedAt ?? null }
+  return { inspectionId: inspection?.id ?? null, basedOn: item?.moveOut.updatedAt ?? null, revision: item?.revision, seenDecision: item?.decision?.decidedAt ?? null }
 }
 async function call<T = { error: string }>(method: string, path: string, input?: unknown) {
   const body = input === undefined || Buffer.isBuffer(input) || Array.isArray(input) ? input : { ...context(path), ...input as object }
@@ -79,7 +80,7 @@ const decision = { label: 'damage', urgency: null, reason: null, suggestionId: n
 const revision = (id: number) => store.get()!.items.find(i => i.id === id)!.revision
 const decide = <T = { error: string }>(id: number, input: object) => call<T>('PUT', `/items/${id}/decision`, { revision: revision(id), ...input })
 const jpeg = () => sharp({ create: { width: 40, height: 20, channels: 3, background: 'red' } }).jpeg().toBuffer()
-const addPhoto = async (phase: string, image?: Buffer) => call<Photo & { error: string }>('POST', `/items/1/photos?phase=${phase}&source=Test&simulated=true&inspectionId=${store.get()!.id}&replaces=${store.get()!.items.find(i => i.id === 1)!.photos.find(p => p.phase === phase)?.id ?? ''}`, image ?? await jpeg())
+const addPhoto = async (phase: string, image?: Buffer) => call<Photo & { error: string }>('POST', `/items/1/photos?photoId=${randomUUID()}&phase=${phase}&source=Test&simulated=true&inspectionId=${store.get()!.id}&replaces=${store.get()!.items.find(i => i.id === 1)!.photos.find(p => p.phase === phase)?.id ?? ''}`, image ?? await jpeg())
 
 describe('a workbook upload', () => {
   const DETAILS = 'unit=Elm%201&moveInDate=2024-09-01&moveOutDate=2026-12-15&fictional=true'
@@ -113,18 +114,34 @@ describe('a decision', () => {
   it('is refused when the suggestion or the record on screen was replaced', async () => {
     await sample()
     await call('PUT', '/items/1/move-out', worse)
-    await call('POST', '/items/1/suggest')
+    await call('POST', '/items/1/suggest', {})
     expect((await decide(1, decision)).status).toBe(409)
     expect((await decide(1, { ...decision, suggestionId: 'older' })).status).toBe(409)
     const old = revision(1)
     await call('PUT', '/items/1/move-out', { ...worse, note: 'Bigger hole' })
-    await call('POST', '/items/1/suggest')
+    await call('POST', '/items/1/suggest', {})
     const current = { ...decision, suggestionId: 'suggestion-1' }
     expect((await decide(1, { ...current, revision: old })).status).toBe(409)
     expect((await decide(1, { ...current, revision: null })).status).toBe(422)
     const { status, body } = await decide<Item>(1, current)
     expect(status).toBe(200)
     expect(body.decision!.suggestion!.id).toBe('suggestion-1')
+  })
+})
+
+describe('a decision the phone never saw', () => {
+  it('is not removed by a late entry, photo or photo removal', async () => {
+    await sample()
+    await call('PUT', '/items/1/move-out', worse)
+    const photo = (await addPhoto('moveOut')).body
+    const { decidedAt } = (await decide<Item>(1, decision)).body.decision!
+    const query = `phase=moveOut&source=x&simulated=false&inspectionId=${store.get()!.id}&replaces=${photo.id}`
+    expect((await call('PUT', '/items/1/move-out', { ...worse, note: 'Late', seenDecision: null })).status).toBe(409)
+    expect((await call('POST', `/items/1/photos?photoId=${randomUUID()}&${query}`, await jpeg())).status).toBe(409)
+    expect((await call('DELETE', `/photos/${photo.id}`)).status).toBe(409)
+    expect(store.get()!.items[0]).toMatchObject({ decision: { decidedAt }, moveOut: { note: 'Hole' }, photos: [{ id: photo.id }] })
+    expect((await call('POST', `/items/1/photos?photoId=${randomUUID()}&${query}&seenDecision=${decidedAt}`, await jpeg())).status).toBe(201)
+    expect(store.get()!.items[0]!.decision).toBeNull()
   })
 })
 
@@ -215,8 +232,31 @@ describe('photos', () => {
     const huge = await sharp({ create: { width: 10_100, height: 10_000, channels: 3, background: 'white' }, limitInputPixels: false }).png().toBuffer()
     expect(huge.length).toBeLessThan(1_000_000)
     store.importMoveIn({ unit: 'A', moveInDate: '2024-01-01', moveOutDate: '2025-01-01', fictional: true, items: [{ id: 1, room: 'Hall', name: 'Door', age: null, rating: 4, note: null }] }, store.get()?.id ?? null)
-    expect((await call('POST', `/items/1/photos?phase=moveOut&source=x&inspectionId=${store.get()!.id}`, huge)).status).toBe(415)
+    expect((await call('POST', `/items/1/photos?photoId=${randomUUID()}&phase=moveOut&source=x&simulated=false&inspectionId=${store.get()!.id}`, huge)).status).toBe(415)
   }, 20_000)
+
+  it('stores a photo once, however often it is sent', async () => {
+    await sample()
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
+    const send = async (item: number, photoId: string) => call<Photo>('POST', `/items/${item}/photos?phase=moveOut&source=Test&simulated=false&inspectionId=${store.get()!.id}&photoId=${photoId}`, await jpeg())
+    const first = await send(1, id)
+    expect(first).toMatchObject({ status: 201, body: { id } })
+    expect((await send(1, id)).body).toEqual(first.body)
+    expect((await send(2, id)).status).toBe(409)
+    // A repeat that arrives after another device removed the photo must not bring it back.
+    store.removePhoto(id)
+    expect(await send(1, id)).toMatchObject({ status: 409 })
+    expect(store.get()!.items.find(i => i.id === 1)!.photos).toEqual([])
+    expect(await call('POST', `/items/1/photos?phase=moveOut&source=Test&simulated=false&inspectionId=${store.get()!.id}`, await jpeg())).toMatchObject({ status: 422, body: { error: expect.stringContaining('Load it again') } })
+    for (const bad of ['', '..%2F..%2Fsecret', id.toUpperCase()]) expect((await send(2, bad)).status).toBe(422)
+  })
+
+  it('must say whether they are staged', async () => {
+    await sample()
+    const query = `phase=moveOut&source=x&inspectionId=${store.get()!.id}`
+    for (const answer of ['', '&simulated=', '&simulated=maybe']) expect((await call('POST', `/items/1/photos?photoId=${randomUUID()}&${query}${answer}`, await jpeg())).status).toBe(422)
+    expect(store.get()!.items[0]!.photos).toEqual([])
+  })
 
   it('refuses files it cannot use and says why', async () => {
     await sample()
@@ -237,30 +277,41 @@ describe('AI results', () => {
   })
 
   it('are saved on the item', async () => {
-    expect((await call<Item>('POST', '/items/1/suggest')).body.suggestion).toEqual(suggestion(1))
+    expect((await call<Item>('POST', '/items/1/suggest', {})).body.suggestion).toEqual(suggestion(1))
     await addPhoto('moveIn')
     await addPhoto('moveOut')
-    expect((await call<Item>('POST', '/items/1/photo-check')).body.photoCheck).toMatchObject({ id: 'check-1' })
+    expect((await call<Item>('POST', '/items/1/photo-check', {})).body.photoCheck).toMatchObject({ id: 'check-1' })
   })
 
   it('are dropped when the item changed while the model ran', async () => {
     whileRunning = () => call('PUT', '/items/1/move-out', { ...worse, note: 'Changed' })
-    expect((await call('POST', '/items/1/suggest')).status).toBe(409)
+    expect((await call('POST', '/items/1/suggest', {})).status).toBe(409)
     whileRunning = () => undefined
     await addPhoto('moveIn')
     await addPhoto('moveOut')
     whileRunning = () => addPhoto('moveOut')
-    expect((await call('POST', '/items/1/photo-check')).status).toBe(409)
+    expect((await call('POST', '/items/1/photo-check', {})).status).toBe(409)
     whileRunning = () => call('POST', '/reset', {})
-    expect((await call('POST', '/items/1/suggest')).status).toBe(409)
+    expect((await call('POST', '/items/1/suggest', {})).status).toBe(409)
     expect(store.audit()).toEqual([])
   })
 
+  it('are not requested for a record the screen did not show', async () => {
+    const old = revision(1)
+    await sample()
+    await call('PUT', '/items/1/move-out', worse)
+    let asked = 0
+    whileRunning = () => { asked++ }
+    expect((await call('POST', '/items/1/suggest', { revision: old })).status).toBe(409)
+    expect((await call('POST', '/items/1/suggest', { revision: null })).status).toBe(422)
+    expect(asked).toBe(0)
+  })
+
   it('are not requested when there is nothing to judge, and a failure is explained', async () => {
-    expect((await call('POST', '/items/2/suggest')).status).toBe(409)
-    expect((await call('POST', '/items/1/photo-check')).status).toBe(409)
+    expect((await call('POST', '/items/2/suggest', {})).status).toBe(409)
+    expect((await call('POST', '/items/1/photo-check', {})).status).toBe(409)
     modelError = new Error('The model stopped.')
-    expect(await call('POST', '/items/1/suggest')).toMatchObject({ status: 502, body: { error: expect.stringContaining('The model stopped.') } })
+    expect(await call('POST', '/items/1/suggest', {})).toMatchObject({ status: 502, body: { error: expect.stringContaining('The model stopped.') } })
   })
 })
 
@@ -273,6 +324,15 @@ describe('the report', () => {
     expect(final.body.error).toContain('Entrance, Door and lock: Rating dropped. Choose a label.')
     expect(final.body.error).toContain('Entrance, Walls: Not recorded yet.')
     expect(await call<string>('GET', '/report?draft=1')).toEqual({ status: 200, body: '<p>draft true</p>' })
+  })
+
+  it('is not final when something changed while it was made', async () => {
+    await sample()
+    for (const { id, moveIn } of store.get()!.items) store.recordMoveOut(id, { inspectionId: store.get()!.id, basedOn: null, status: 'inspected', rating: moveIn.rating ?? 3, note: null, skipReason: null })
+    whileRunning = () => call('PUT', '/items/1/move-out', worse)
+    expect(await call('GET', '/report')).toMatchObject({ status: 409, body: { error: expect.stringContaining('Open it again') } })
+    whileRunning = () => undefined
+    expect((await call('GET', '/report')).status).toBe(409)
   })
 
   it('is final once everything is recorded and decided', async () => {

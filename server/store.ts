@@ -31,6 +31,12 @@ export type AuditEntry = { itemId: number; at: string; evidence: Evidence } & (
   | { kind: 'decision'; data: Decision }
 )
 
+/**
+ * The `decidedAt` of the decision on screen, or nothing if it showed none. A change to the record or a photo removes the decision,
+ * so the store refuses with 409 when there is one the person never saw.
+ */
+interface SeenDecision { seenDecision?: string | null }
+
 export interface Store {
   get(): Inspection | null
   /** `replaces` is the id of the inspection the screen showed, or null if it showed none. Only that one is erased. */
@@ -39,11 +45,12 @@ export interface Store {
   fillPractice(inspectionId: string, rows: PracticeRow[]): Inspection
   addItem(inspectionId: string, item: Omit<ImportedItem, 'id'>): Item
   /** `basedOn` is the `moveOut.updatedAt` the screen started from. A record changed since then is not overwritten. */
-  recordMoveOut(id: number, entry: MoveOutEntry & { inspectionId: string; basedOn: string | null }): Item
+  recordMoveOut(id: number, entry: MoveOutEntry & { inspectionId: string; basedOn: string | null } & SeenDecision): Item
   /** `replaces` is the id of the photo the screen showed for that phase, or null. Any other current photo is kept. */
-  addPhoto(id: number, photo: Pick<Photo, 'phase' | 'source' | 'simulated'> & { inspectionId: string; replaces: string | null }, jpeg: Buffer): Photo
+  /** With a `photoId`, sending the same photo again changes nothing and returns the stored one. */
+  addPhoto(id: number, photo: Pick<Photo, 'phase' | 'source' | 'simulated'> & { photoId?: string | null; inspectionId: string; replaces: string | null } & SeenDecision, jpeg: Buffer): Photo
   readPhoto(photoId: string): Buffer | null
-  removePhoto(photoId: string): void
+  removePhoto(photoId: string, seenDecision?: string | null): void
   /** `revision` is the item's when the model or the manager looked. If the item changed since, the store refuses with 409. */
   saveSuggestion(result: Suggestion | AiFailure, revision: string): void
   savePhotoCheck(check: PhotoCheck, revision: string): void
@@ -58,6 +65,9 @@ export interface Store {
 }
 
 const SCHEMA_VERSION = 1
+
+// Added to version 1 without changing the rest of it. A late repeat of an upload must not bring back a photo that was removed since.
+const USED_PHOTOS = 'CREATE TABLE IF NOT EXISTS used_photos (id TEXT PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE)'
 
 // `items` keeps what was imported and is never updated. Everything recorded later goes in `edits`.
 const SCHEMA = `
@@ -158,6 +168,7 @@ export function openStore(directory: string): Store & { close(): void } {
     if (version !== 0 && version !== SCHEMA_VERSION) {
       throw new Error(`The saved inspection uses data version ${version}, but this app reads version ${SCHEMA_VERSION}. Update the app.`)
     }
+    db.exec(USED_PHOTOS)
   } catch (error) {
     // Releases the lock, so the next start is not refused because of this one.
     db.close()
@@ -225,6 +236,10 @@ export function openStore(directory: string): Store & { close(): void } {
 
   function requireSame(inspectionId: string) {
     if (get()?.id !== inspectionId) throw new UserError(409, 'This apartment was replaced or removed on another screen, so nothing was saved.')
+  }
+
+  function requireSeen({ decision }: Item, seen: string | null | undefined) {
+    if (decision && decision.decidedAt !== seen) throw new UserError(409, 'The manager decided on this item in the meantime, so nothing was changed. Look at it again.')
   }
 
   function findUnchanged(id: number, revision: string): Item {
@@ -312,6 +327,7 @@ export function openStore(directory: string): Store & { close(): void } {
     fillPractice(inspectionId, rows) {
       requireSame(inspectionId)
       const byId = new Map(rows.map(row => [row.id, row]))
+      if (!current().items.some(i => byId.has(i.id) && i.moveOut.status === 'unentered')) return current()
       save(() => {
         for (const item of current().items) {
           const row = byId.get(item.id)
@@ -334,6 +350,9 @@ export function openStore(directory: string): Store & { close(): void } {
       requireSame(inspectionId)
       const id = save(() => {
         const { items } = current()
+        const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+        // Also what keeps a repeat of a request whose answer was lost from listing one thing twice.
+        if (items.some(i => same(i.room, item.room) && same(i.name, item.name))) throw new UserError(409, `${item.room} already has "${item.name}". Open it from the walkthrough, or give this one another name.`)
         const next = Math.max(0, ...items.map(i => i.id)) + 1
         insertItem({ ...item, id: next }, items.length)
         return next
@@ -341,7 +360,7 @@ export function openStore(directory: string): Store & { close(): void } {
       return find(id)
     },
 
-    recordMoveOut(id, { inspectionId, basedOn, ...input }) {
+    recordMoveOut(id, { inspectionId, basedOn, seenDecision, ...input }) {
       requireSame(inspectionId)
       const entry = { ...input, note: blankToNull(input.note), skipReason: blankToNull(input.skipReason) }
       if (entry.status === 'inspected') {
@@ -356,18 +375,28 @@ export function openStore(directory: string): Store & { close(): void } {
       const same = moveOut.status === entry.status && moveOut.rating === entry.rating && moveOut.note === entry.note && moveOut.skipReason === entry.skipReason
       if (same) return find(id)
       if (moveOut.updatedAt !== basedOn) throw new UserError(409, 'Another device changed this item first, so nothing was saved. Look at it again.')
+      requireSeen(find(id), seenDecision)
       const { practice_fields } = db.prepare('SELECT practice_fields FROM edits WHERE item_id = ?').get(id) as { practice_fields: string }
       const kept = (JSON.parse(practice_fields) as PracticeField[]).filter(field => entry[field] === moveOut[field])
       save(() => writeMoveOut(id, entry, kept))
       return find(id)
     },
 
-    addPhoto(id, { inspectionId, replaces, phase, source, simulated }, jpeg) {
+    addPhoto(id, { photoId, inspectionId, replaces, seenDecision, phase, source, simulated }, jpeg) {
       requireSame(inspectionId)
+      const stored = photoId && current().items.flatMap(i => i.photos).find(p => p.id === photoId)
+      if (stored) {
+        if (stored.itemId === id && stored.phase === phase) return stored
+        throw new UserError(409, 'This photo was already added somewhere else.')
+      }
+      if (photoId && db.prepare('SELECT 1 FROM used_photos WHERE id = ?').get(photoId)) {
+        throw new UserError(409, 'This photo was added before, and has been replaced or removed since.')
+      }
       if ((find(id).photos.find(p => p.phase === phase)?.id ?? null) !== replaces) {
         throw new UserError(409, 'Another device changed this photo first, so yours was not added. Look at the current one, then choose again.')
       }
-      const photo: Photo = { id: randomUUID(), itemId: id, phase, source, simulated, createdAt: now() }
+      requireSeen(find(id), seenDecision)
+      const photo: Photo = { id: photoId ?? randomUUID(), itemId: id, phase, source, simulated, createdAt: now() }
       try {
         // File first, so a saved photo always has its file.
         // Flushed to the disk, because a power cut must not leave a saved photo without its picture.
@@ -376,6 +405,7 @@ export function openStore(directory: string): Store & { close(): void } {
         save(() => {
           db.prepare('DELETE FROM photos WHERE item_id = ? AND phase = ?').run(id, phase)
           db.prepare('INSERT INTO photos VALUES (?, ?, ?, ?, ?, ?)').run(photo.id, id, phase, source, simulated ? 1 : 0, photo.createdAt)
+          db.prepare('INSERT INTO used_photos VALUES (?, ?)').run(photo.id, id)
           clearPhotoWork(id)
         })
       } finally {
@@ -394,9 +424,10 @@ export function openStore(directory: string): Store & { close(): void } {
       }
     },
 
-    removePhoto(photoId) {
+    removePhoto(photoId, seenDecision) {
       const photo = db.prepare('SELECT * FROM photos WHERE id = ?').get(photoId) as unknown as PhotoRow | undefined
       if (!photo) throw new UserError(404, 'That photo was already removed.')
+      requireSeen(find(photo.item_id), seenDecision)
       save(() => {
         db.prepare('DELETE FROM photos WHERE id = ?').run(photoId)
         clearPhotoWork(photo.item_id)
@@ -440,7 +471,9 @@ export function openStore(directory: string): Store & { close(): void } {
       if (needsLabel(item) && !label) throw new UserError(422, 'This item got worse. Choose normal wear, damage or maintenance.')
       if (label && !canLabel(item)) throw new UserError(422, 'Nothing was flagged on this item, so there is nothing to label.')
       const decision: Decision = {
-        label, urgency, reason: blankToNull(reason), suggestion: item.suggestion, photoCheckId, decidedAt: now(),
+        label, urgency, reason: blankToNull(reason), suggestion: item.suggestion, photoCheckId,
+        // Later than the last one even within a millisecond, because changes are matched on it.
+        decidedAt: new Date(Math.max(Date.now(), (Date.parse(item.decision?.decidedAt ?? '') || 0) + 1)).toISOString(),
       }
       save(() => {
         db.prepare('UPDATE edits SET decision = ?, revision = ? WHERE item_id = ?').run(JSON.stringify(decision), randomUUID(), id)

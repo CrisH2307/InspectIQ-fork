@@ -96,5 +96,6 @@ app.
 - The AI can miss small marks in photos, and can report changes that are not there. It only asks a person to look again.
 - Photos are shrunk before the AI sees them. A small defect needs a close-up photo.
 - The report shows when a photo was added, not when it was taken.
+- Two tabs of one browser that edit the same item at the same time can overwrite each other's unsaved text.
 - About six tabs of the app in one browser is the most that will load. The browser allows only a few open connections.
 - Suggesting labels for every item stops when that page is closed or refreshed. Finished suggestions are kept.

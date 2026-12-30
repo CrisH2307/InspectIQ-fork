@@ -1,5 +1,5 @@
 {
-  "note": "Made-up cases. No answers here on purpose. See docs/AI_PLAN.md section 5.",
+  "note": "Made-up cases. No answers here on purpose. See eval/README.md. The scored set is a different one, in evals/cases.ts.",
   "tenancy": {
     "from": "2024-09-01",
     "to": "2026-12-15"

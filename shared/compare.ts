@@ -90,3 +90,10 @@ export function summarise(items: Observed[]) {
   for (const item of items) counts[compare(item).kind]++
   return counts
 }
+
+/** What the screen says about a suggestion when there is no move-out note. Anything the AI said about the condition would be invented. */
+export const withoutNote = ({ moveIn, moveOut }: Item) => ({
+  reason: `The rating dropped from ${moveIn.rating} to ${moveOut.rating}, and there is no move-out note that says why. The label is a guess.`,
+  urgencyReason: 'Without a note, how long it can wait is a guess too.',
+  uncertainty: 'What happened to the item is not recorded.',
+})

@@ -3,7 +3,7 @@ import { Maintenance } from './Maintenance.tsx'
 import { Review } from './Review.tsx'
 import { Record, Start } from './Start.tsx'
 import { cleanUp, isWide, refresh, useStore } from './store.ts'
-import { Icon, plural, Problem } from './ui.tsx'
+import { FullPhoto, Icon, plural, Problem } from './ui.tsx'
 import { AddItem, Entry, Rooms } from './Walkthrough.tsx'
 
 /** A mistyped address must not break the page. */
@@ -51,11 +51,13 @@ export function App() {
       </header>
       {inspection.fictional && <p className="strip">This apartment and its data are made up.</p>}
       {(!online || loadError) && <p className="strip offline" role="status"><Icon name="warning" />Not connected. What you enter stays on this device until the server is back.</p>}
-      <main className={page === 'review' ? '' : 'narrow'}>
+      {/* The key starts every form afresh when another apartment takes this one's place. */}
+      <main key={inspection.id} className={page === 'review' || page === 'photo' ? '' : 'narrow'}>
         {leftover}
         {page === 'record' ? <Record inspection={inspection} />
           : page === 'maintenance' ? <Maintenance inspection={inspection} />
           : page === 'review' ? <Review inspection={inspection} id={Number(id) || null} />
+          : page === 'photo' ? <FullPhoto inspection={inspection} id={id ?? ''} />
           : id === 'add' ? <AddItem inspection={inspection} room={decode(room ?? '')} />
           : item ? <Entry key={item.id} inspection={inspection} item={item} />
           : <Rooms inspection={inspection} />}

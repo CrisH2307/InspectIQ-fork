@@ -23,10 +23,13 @@ const good = {
   urgency: 'routine', urgencyReason: 'It can wait.', uncertainty: null,
 }
 
+const DOWNLOADED = { models: [{ name: 'qwen3.5:9b' }] }
+
 /** Answers each request in turn and keeps what was sent. The last answer repeats. */
 function ollama(...replies: unknown[]) {
   const sent: { messages: { role: string; content: string; images?: string[] }[]; [key: string]: unknown }[] = []
-  vi.stubGlobal('fetch', async (_url: URL, init: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+    if (url.pathname === '/api/tags') return Response.json(DOWNLOADED)
     const reply = replies[Math.min(sent.length, replies.length - 1)]
     sent.push(JSON.parse(init.body as string))
     return Response.json({ message: { content: typeof reply === 'string' ? reply : JSON.stringify(reply) } })
@@ -78,6 +81,16 @@ describe('suggestLabel', () => {
     ['payment language', { ...good, urgencyReason: 'The tenant should pay for it.' }, 'payment'],
     ['liability language', { ...good, uncertainty: 'The tenant may be liable.' }, 'liability'],
     ['a person called responsible', { ...good, reason: 'The tenant is responsible for the cuts.' }, 'liability'],
+    ['a renter called responsible', { ...good, reason: 'The renter is financially responsible for repairs.' }, 'liability'],
+    ['a duty to repair', { ...good, urgencyReason: 'The occupant must repair the wood soon.' }, 'liability'],
+    ['a rating it never had', { ...good, urgencyReason: 'The desk is rated unsafe for daily use.' }, 'does not match the record'],
+    ['a rating from the other date', { ...good, reason: 'The move-out rating is excellent for this desk.' }, 'does not match the record'],
+    ['an unsafe rating it never had', { ...good, reason: 'The desk has an unsafe rating.' }, 'does not match the record'],
+    ['a requirement to replace', { ...good, reason: 'The tenant is required to replace the drawer.' }, 'liability'],
+    ['a repair duty for the landlord', { ...good, reason: 'The landlord must repair the drawer.' }, 'liability'],
+    ['a repair duty in passive form', { ...good, reason: 'It has to be fixed by the renter.' }, 'liability'],
+    ['a lease requirement', { ...good, reason: 'The lease requires the tenant to replace the drawer.' }, 'liability'],
+    ['a person required to repair', { ...good, reason: 'The rules require the tenant to repair the drawer.' }, 'liability'],
     ['a mention of photos', { ...good, reason: 'The photo shows deep cuts.' }, 'photos'],
     ['a missing reason', { ...good, reason: '' }, 'reason must not be empty'],
     ['a one-word urgency reason', { ...good, urgencyReason: 'routine' }, 'full sentence'],
@@ -90,6 +103,80 @@ describe('suggestLabel', () => {
     expect(result).toMatchObject({ itemId: 7, error: expect.stringContaining(problem) })
     expect(result).not.toHaveProperty('label')
     expect(sent).toHaveLength(2)
+  })
+
+  it('allows the rating words the item has, and leaves out an age it cannot read in full', async () => {
+    const sent = ollama({ ...good, reason: 'The desk went from a rating of excellent to being rated poor.' })
+    expect(await suggestLabel({ ...item(), moveIn: { age: '2 years 6 months', rating: 5, note: null } }, tenancy)).toHaveProperty('label')
+    await suggestLabel({ ...item(), moveIn: { age: '2 years, refinished 6 months ago', rating: 5, note: null } }, tenancy)
+    expect(sent[0]!.messages[1]!.content).toContain('"ageAtMoveOut": "4 years 9 months"')
+    expect(sent[1]!.messages[1]!.content).toContain('"ageAtMoveOut": null')
+  })
+
+  it('allows safety advice for the tenant and a sentence with both ratings', async () => {
+    ollama({ ...good, reason: 'The desk dropped from an excellent rating to a poor rating at move-out.', urgencyReason: 'The tenant should avoid using the fixture.' })
+    expect(await suggestLabel(item(), tenancy)).toHaveProperty('label')
+  })
+
+  it('never sends notes to another computer', async () => {
+    const sent = ollama(good)
+    vi.stubEnv('OLLAMA_URL', 'http://192.0.2.7:11434')
+    expect(await suggestLabel(item(), tenancy)).toMatchObject({ error: expect.stringContaining('another computer') })
+    expect(await aiStatus()).toMatchObject({ ready: false, problem: expect.stringContaining('another computer') })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('never uses a model that Ollama runs somewhere else', async () => {
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (url: URL) => { paths.push(url.pathname); return Response.json({ models: [{ name: 'qwen3.5:9b', remote_host: 'https://example.com', remote_model: 'big' }] }) })
+    expect(await suggestLabel(item(), tenancy)).toMatchObject({ error: expect.stringContaining('runs on another computer') })
+    expect(await aiStatus()).toMatchObject({ ready: false, problem: expect.stringContaining('runs on another computer') })
+    expect(paths).toEqual(['/api/tags', '/api/tags'])
+  })
+
+  it.each([
+    ['The tenant is accountable for repairs.', false], ['The landlord is answerable for this.', false], ['The renter is to blame.', false],
+    ['Someone is accountable for fixing it.', false], ['The tenant has a duty to repair the door.', false], ["Repairing the door is the tenant's obligation.", false],
+    ["Fixing it is the landlord's job.", false], ['This is the tenant’s fault.', false], ['It is the fault of the tenant.', false],
+    ['The tenant must arrange for a professional to replace the door.', false], ['It is up to the renter to repair it.', false], ['The heavy-duty hinge came loose.', true], ['Ten years of use account for the wear.', true],
+  ])('checks "%s" for blame, and never repeats rejected words to the manager', async (reason, isFine) => {
+    for (const field of ['reason', 'urgencyReason', 'uncertainty']) {
+      ollama({ ...good, [field]: reason })
+      const result = await suggestLabel({ ...item(), moveIn: { age: '10 years', rating: 5, note: null } }, tenancy)
+      if (isFine) expect(result).toHaveProperty('label')
+      else {
+        expect(result).toMatchObject({ error: expect.stringContaining('who must repair') })
+        expect(JSON.stringify(result)).not.toMatch(/accountable|answerable|to blame|duty|obligation|job|fault|up to|tenant|landlord|renter/)
+      }
+    }
+  })
+
+  it('lists the age, stay and ratings a text uses as evidence', async () => {
+    const using = async (reason: string) => { ollama({ ...good, evidence: ['moveOut.note'], reason }); return (await suggestLabel(item(), tenancy) as { evidence: string[] }).evidence }
+    expect(await using('The desk was 4 years old and has cuts.')).toEqual(['moveOut.note', 'moveIn.age'])
+    expect(await using('The desk was 6 years old at the end.')).toEqual(['moveOut.note', 'moveIn.age', 'tenancy'])
+    expect(await using('It was rated excellent and then got cuts.')).toEqual(['moveOut.note', 'moveIn.rating'])
+    expect(await using('This made the rating drop from excellent to poor.')).toEqual(['moveOut.note', 'moveIn.rating', 'moveOut.rating'])
+    expect(await using('The wood has three deep cuts.')).toEqual(['moveOut.note'])
+  })
+
+  it('takes a number of years or months only when it fits that unit', async () => {
+    // 9 years, then 23 months: the 11 months left over must not pass for the tenancy.
+    const toilet = { ...item(), moveIn: { age: '9 years', rating: 5 as const, note: null } }
+    const stay = { from: '2023-01-10', to: '2024-12-20' }
+    ollama({ ...good, evidence: ['moveOut.note', 'tenancy'], reason: 'The toilet is nearly 11 years old and its flap leaks.' })
+    expect(await suggestLabel(toilet, stay)).toMatchObject({ evidence: ['moveOut.note', 'tenancy', 'moveIn.age'] })
+    for (const [age, wrong, n] of [['9 years', 'was used for 23 years', 23], ['6 months', 'is six years old', 6], ['9 years', 'was used for 5 years', 5], ['9 years', 'is 20 months old', 20], [null, 'is 2 years old', 2]] as const) {
+      ollama({ ...good, reason: `The toilet ${wrong}.` })
+      expect(await suggestLabel({ ...toilet, moveIn: { ...toilet.moveIn, age } }, stay)).toMatchObject({ error: expect.stringContaining(`number ${n}`) })
+    }
+  })
+
+  it('keeps nothing the model says about the condition when there is no note', async () => {
+    ollama({ ...good, evidence: ['moveOut.rating'], reason: 'The top is still in place but bent.', urgencyReason: 'It may fall down.', uncertainty: 'The bend has no known cause.' })
+    const result = await suggestLabel(item(5, 2, null), tenancy)
+    expect(result).toMatchObject({ label: 'damage', reason: expect.stringContaining('no move-out note'), evidence: ['moveOut.rating', 'moveIn.rating'] })
+    expect(JSON.stringify(result)).not.toMatch(/in place|bent|fall|bend/)
   })
 
   it('allows "responsible" for a cause that is not a person', async () => {
@@ -139,14 +226,17 @@ describe('suggestLabel', () => {
   it('sends one request at a time', async () => {
     let open = 0
     let most = 0
-    vi.stubGlobal('fetch', async () => {
+    let asked = 0
+    vi.stubGlobal('fetch', async (url: URL) => {
+      if (url.pathname === '/api/tags') return Response.json(DOWNLOADED)
+      asked++
       most = Math.max(most, ++open)
       await new Promise(done => setTimeout(done, 5))
       open--
       return Response.json({ message: { content: JSON.stringify(good) } })
     })
-    await Promise.all([1, 2, 3].map(() => suggestLabel(item(), tenancy)))
-    expect(most).toBe(1)
+    for (const result of await Promise.all([1, 2, 3].map(() => suggestLabel(item(), tenancy)))) expect(result).toHaveProperty('label')
+    expect([asked, most]).toEqual([3, 1])
   })
 
   it('does not ask about an item whose rating did not drop', async () => {
@@ -175,7 +265,7 @@ describe('checkPhotos', () => {
   const again = (present: string) => ({ entries: [{ found: 'wood', present }] })
   const place = (landmark: string | null, second: number[] | null) => ({ entries: [{ part: [0, 200, 400, 600], landmark, landmarkFirst: landmark && [500, 100, 900, 900], landmarkSecond: second }] })
   const inView = place('window frame', [500, 100, 900, 900])
-  const note = (cameraCouldShow: boolean, listed: boolean) => ({ noteSays: 'cuts', cameraCouldShow, listed })
+  const note = (cameraCouldShow: boolean, ...listed: boolean[]) => ({ noteSays: 'cuts', cameraCouldShow, listed })
   const run = async (it = item()) => checkPhotos(it, await jpeg(), await jpeg())
   const unchanged = (note: string | null) => item(5, 5, note)
 
@@ -221,7 +311,7 @@ describe('checkPhotos', () => {
   })
 
   it('asks for a look when the noted change was not seen, without saying it is absent', async () => {
-    ollama(list, list, same, note(true, false))
+    ollama(list, list, same, note(true))
     expect((await run()).conflict).toMatch(/was not seen in the photos, so please look/)
   })
 
@@ -232,6 +322,22 @@ describe('checkPhotos', () => {
     expect((await run(item(5, 2, null))).conflict).toBeNull()
     ollama(list, list, seen, again('no'), inView, note(false, false))
     expect((await run(item(5, 2, 'Drawer squeaks'))).conflict).toContain('dark ring')
+  })
+
+  it('flags every change the record leaves out, even the last of five', async () => {
+    const parts = ['one', 'two', 'three', 'four', 'handle'].map(part => ({ ...mark, part }))
+    const five = <T>({ entries }: { entries: T[] }) => ({ entries: parts.map(() => entries[0]) })
+    ollama(list, list, { ...seen, differences: parts }, five(again('no')), five(inView), note(true, true, true, true, true, false))
+    expect((await run(item(5, 5, 'Dark rings'))).conflict).toContain('handle')
+  })
+
+  it('flags a second change when the note covers only the first', async () => {
+    const handle = { ...mark, part: 'handle', after: 'bare hole' }
+    const twice = <T>({ entries }: { entries: T[] }) => ({ entries: [...entries, ...entries] })
+    ollama(list, list, { ...seen, differences: [mark, handle] }, twice(again('no')), twice(inView), note(true, true, false))
+    const { conflict } = await run(item(5, 5, 'Dark ring'))
+    expect(conflict).toContain('handle')
+    expect(conflict).not.toContain('dark ring')
   })
 
   it.each([
