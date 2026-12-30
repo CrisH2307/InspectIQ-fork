@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { canLabel, compare, effectiveUrgency, needsLabel, reviewReasons, summarise } from '../shared/compare.ts'
-import { LABELS, URGENCIES, type Decision, type EvidenceRef, type Inspection, type Item, type Label, type Phase, type Urgency } from '../shared/types.ts'
-import { canSuggest, checkAi, decide, inspectionKey, isWide, runAi, stopAi, useSticky, useStore } from './store.ts'
-import { byRoom, capital, CHANGES, ChangeTag, day, Icon, isUrgent, Photos, plural, PracticeTag, Problem, ratingText, ReportLinks, Tag, time, UrgentTag, useAction } from './ui.tsx'
+import { canLabel, compare, effectiveUrgency, needsLabel, reviewReasons, summarise, withoutNote } from '../shared/compare.ts'
+import { LABELS, URGENCIES, type Decision, type EvidenceRef, type Inspection, type Item, type Phase } from '../shared/types.ts'
+import { canSuggest, checkAi, decide, isWide, runAi, setChoice, state, stopAi, useStore } from './store.ts'
+import { byRoom, capital, CHANGES, ChangeTag, day, Icon, isUrgent, Photos, plural, PracticeTag, Problem, ratingText, ReportLinks, Tag, time, UrgentTag, useDecisionAction } from './ui.tsx'
 
 const STATUSES = { open: 'To decide', decided: 'Decided', none: 'No decision needed', pending: 'Not recorded' }
 function statusOf(item: Item): keyof typeof STATUSES {
@@ -78,7 +78,7 @@ export function Review({ inspection, id }: { inspection: Inspection; id: number 
           return (
             <li key={item.id}>
               <a className="line" href={`#/review/${item.id}`} aria-current={item === selected ? 'true' : undefined}>
-                <span><strong>{item.name}</strong><small>{item.room}</small><ChangeTag item={item} /></span>
+                <span><strong>{item.name}</strong><small>{item.room}</small><ChangeTag item={item} /><PracticeTag item={item} /></span>
                 <span className="value"><UrgentTag item={item} />
                   <Tag icon={status === 'open' ? 'warning' : status === 'pending' ? 'pending' : 'check'}>{status === 'decided' ? capital(item.decision?.label ?? 'no label') : STATUSES[status]}</Tag>
                 </span>
@@ -123,6 +123,7 @@ function Suggestions({ items }: { items: Item[] }) {
 }
 
 function Detail({ inspection, item, next }: { inspection: Inspection; item: Item; next: Item | undefined }) {
+  const { choices } = useStore()
   const change = compare(item)
   const reasons = reviewReasons(item)
   return (
@@ -132,6 +133,7 @@ function Detail({ inspection, item, next }: { inspection: Inspection; item: Item
         <h2 tabIndex={-1} data-focus>{item.name}</h2>
         <p>{item.room} <ChangeTag item={item} /> <UrgentTag item={item} /> <PracticeTag item={item} /></p>
         {change.kind === 'incomparable' && <p>{change.why}.</p>}
+        {item.decision && <p className="hint">Adding, replacing or removing a photo removes the final label.</p>}
       </div>
       <div className="evidence">
         <Side inspection={inspection} item={item} phase="moveIn" />
@@ -140,7 +142,7 @@ function Detail({ inspection, item, next }: { inspection: Inspection; item: Item
       </div>
       <div className="verdict">
         {needsLabel(item) && <AiSuggestion inspection={inspection} item={item} />}
-        {needsLabel(item) || reasons.length || item.decision
+        {needsLabel(item) || reasons.length || item.decision || choices.has(item.id)
           ? <Decide inspection={inspection} item={item} reasons={reasons} />
           : <section className="panel"><h3>{change.kind === 'pending' ? 'Not recorded yet' : 'No decision needed'}</h3>
             {change.kind === 'pending'
@@ -210,8 +212,10 @@ const startingUrgency = (item: Item) => effectiveUrgency({ ...item, decision: nu
 
 function AiSuggestion({ inspection, item }: { inspection: Inspection; item: Item }) {
   const { run, ai, aiErrors } = useStore()
-  const { busy, error, run: act } = useAction()
-  const { suggestion } = item
+  const { busy, error, run: act } = useDecisionAction(item)
+  const hasNote = !!item.moveOut.note?.trim()
+  // Also covers suggestions saved before the app wrote these sentences itself.
+  const suggestion = item.suggestion && { ...item.suggestion, ...(hasNote ? {} : withoutNote(item)) }
   const running = run?.kind === 'suggest' && run.id === item.id
   const failure = aiErrors.get(`suggest/${item.id}`) ?? item.aiFailure?.error
   const urgency = startingUrgency(item)
@@ -221,6 +225,7 @@ function AiSuggestion({ inspection, item }: { inspection: Inspection; item: Item
       {suggestion ? <>
         <p className="big">{capital(suggestion.label)}</p>
         <p>{suggestion.reason}</p>
+        <p className="hint">{hasNote ? "These are the AI's own words. Check them against the record below." : 'There is no move-out note, so the AI guessed the label and urgency from the rest of the record. The app wrote these sentences.'}</p>
         <p><strong>{capital(suggestion.urgency)}.</strong> {suggestion.urgencyReason}</p>
         {urgency !== suggestion.urgency && <p>It was rated unsafe, so it counts as urgent.</p>}
         <h4>Based on</h4>
@@ -228,7 +233,7 @@ function AiSuggestion({ inspection, item }: { inspection: Inspection; item: Item
         <p>{suggestion.uncertainty ? `Not certain: ${suggestion.uncertainty}` : 'The AI reported no uncertainty.'}</p>
         <p className="hint">{suggestion.model}, {time(suggestion.createdAt)}</p>
         {!item.decision?.label && <button type="button" className="primary" disabled={busy}
-          onClick={() => act(() => decide(item, { label: suggestion.label, urgency, reason: null }))}>
+          onClick={() => act(() => decide(inspection, item, { label: suggestion.label, urgency, reason: state.choices.get(item.id)?.reason?.trim() || null }))}>
           <Icon name="check" />Accept {suggestion.label}, {urgency}</button>}
         {error && <Problem>Not saved. {error}</Problem>}
       </> : !failure && <p>No suggestion yet.</p>}
@@ -240,15 +245,16 @@ function AiSuggestion({ inspection, item }: { inspection: Inspection; item: Item
   )
 }
 
-/** Only what the manager touched. Everything else follows the record, so an update still shows. */
-interface Choice { label?: Label | null; urgency?: Urgency; reason?: string }
-
 function Decide({ inspection, item, reasons }: { inspection: Inspection; item: Item; reasons: string[] }) {
-  const [choice, setChoice] = useSticky<Choice>(`${inspectionKey(inspection)}/decision/${item.id}`, {})
-  const { busy, error, run } = useAction()
+  const started = useStore().choices.get(item.id)
+  const choice = started ?? {}
+  const choose = (next: typeof choice) => setChoice(inspection, item.id, { ...next, sent: undefined })
+  const { busy, error, run } = useDecisionAction(item)
   const { decision, suggestion } = item
   const declined = needsLabel(item)
-  const label = choice.label !== undefined ? choice.label : decision ? decision.label : undefined
+  // A label chosen before the record changed may no longer be on offer.
+  const isOffered = choice.label === null ? !declined : canLabel(item)
+  const label = choice.label !== undefined && isOffered ? choice.label : decision ? decision.label : undefined
   const urgency = choice.urgency ?? decision?.urgency ?? startingUrgency(item)
   const reason = choice.reason ?? decision?.reason ?? ''
   const ready = declined ? !!label : label !== undefined
@@ -261,25 +267,24 @@ function Decide({ inspection, item, reasons }: { inspection: Inspection; item: I
       <form className="stack" onSubmit={e => {
         e.preventDefault()
         if (!ready) return
-        void run(async () => {
-          await decide(item, { label: label ?? null, urgency, reason: reason.trim() || null })
-          setChoice(null)
-        })
+        void run(() => decide(inspection, item, { label: label ?? null, urgency, reason: reason.trim() || null }))
       }}>
         <fieldset><legend>Label</legend>
-          {canLabel(item) && LABELS.map(l => <Option key={l} name="label" text={capital(l)} checked={label === l} onChoose={() => setChoice({ ...choice, label: l })} />)}
-          {!declined && <Option name="label" text="No label needed" checked={label === null} onChoose={() => setChoice({ ...choice, label: null })} />}
+          {canLabel(item) && LABELS.map(l => <Option key={l} name="label" text={capital(l)} checked={label === l} onChoose={() => choose({ ...choice, label: l })} />)}
+          {!declined && <Option name="label" text="No label needed" checked={label === null} onChoose={() => choose({ ...choice, label: null })} />}
         </fieldset>
         <fieldset><legend>Urgency</legend>
-          {URGENCIES.map(u => <Option key={u} name="urgency" text={capital(u)} checked={urgency === u} onChoose={() => setChoice({ ...choice, urgency: u })} />)}
+          {URGENCIES.map(u => <Option key={u} name="urgency" text={capital(u)} checked={urgency === u} onChoose={() => choose({ ...choice, urgency: u })} />)}
         </fieldset>
         {!choice.urgency && !decision?.urgency && urgency && <p className="hint">{item.moveOut.rating === 1 ? 'Urgent because it was rated unsafe.' : 'Urgency filled in from the AI suggestion.'}</p>}
         <label>Reason (optional)
-          <textarea rows={2} maxLength={2000} value={reason} onChange={e => setChoice({ ...choice, reason: e.target.value })} />
+          <textarea rows={2} maxLength={2000} value={reason} onChange={e => choose({ ...choice, reason: e.target.value })} />
         </label>
         {suggestion && label && label !== suggestion.label && <p className="hint">This differs from the AI, which suggested {suggestion.label}.</p>}
         {error && <Problem>Not saved. {error} Your choices are kept.</Problem>}
         <button className={suggestion && !final ? '' : 'primary'} disabled={busy || !ready}>{final ? 'Update final label' : 'Confirm final label'}</button>
+        {started && <button type="button" disabled={busy} onClick={() => setChoice(inspection, item.id, null)}>Undo changes</button>}
+        {started && final && <p className="hint">Your change is not confirmed yet. The report still has the final label above.</p>}
         {!ready && <p className="hint">Choose a label to confirm.</p>}
       </form>
     </section>

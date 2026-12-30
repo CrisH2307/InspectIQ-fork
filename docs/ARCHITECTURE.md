@@ -24,7 +24,8 @@ Desktop browser <---"change"----+     +------> Ollama on the same computer (labe
 ### Main flow
 
 1. The phone sends `PUT /api/items/16/move-out`.
-2. The server checks the input, saves it and an audit entry in one transaction, then answers. AI is not involved yet.
+2. The server checks the input, saves it, then answers. AI results and decisions also get an audit entry, in the same
+   transaction. AI is not involved yet.
 3. The server sends `change` to every open browser. The desktop reloads the inspection.
 4. The desktop asks for suggestions, one item at a time. The server calls the model, checks the answer, and saves it
    only if the item has not changed since the request started.

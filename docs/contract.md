@@ -27,10 +27,10 @@ export interface Store {
   importMoveIn(data: { unit; moveInDate; moveOutDate; fictional; items }, replaces: string | null): Inspection
   fillPractice(inspectionId: string, rows: PracticeRow[]): Inspection
   addItem(inspectionId: string, item: { room; name; age; rating; note }): Item
-  recordMoveOut(id: number, entry: { status; rating; note; skipReason; inspectionId; basedOn }): Item
-  addPhoto(id: number, photo: { phase; source; simulated; inspectionId; replaces }, jpeg: Buffer): Photo
+  recordMoveOut(id: number, entry: { status; rating; note; skipReason; inspectionId; basedOn; seenDecision? }): Item
+  addPhoto(id: number, photo: { phase; source; simulated; inspectionId; replaces; seenDecision? }, jpeg: Buffer): Photo
   readPhoto(photoId: string): Buffer | null
-  removePhoto(photoId: string): void
+  removePhoto(photoId: string, seenDecision?: string | null): void
   saveSuggestion(result: Suggestion | AiFailure, revision: string): void
   savePhotoCheck(check: PhotoCheck, revision: string): void
   decide(id: number, decision: { label; urgency; reason; suggestionId; photoCheckId; revision }): Item
@@ -62,13 +62,13 @@ Errors are `{ "error": "sentence a manager can act on" }` with a 4xx or 5xx stat
 | `POST /api/import/sample` | `{ inspectionId }` | The same, from `data/sample-data.xlsx` |
 | `POST /api/practice` | `{ exceptRooms: string[], inspectionId }` | `Inspection`. Fills items from the sample Move-out tab and marks them `practice`. Leaves out any item with a move-out record, move-out photo, photo check or decision |
 | `POST /api/items` | `{ room, name, age, rating, note, inspectionId }` | `Item` |
-| `PUT /api/items/:id/move-out` | `{ status, rating, note, skipReason, inspectionId, basedOn }` | `Item` |
-| `POST /api/items/:id/photos?phase=&source=&simulated=&inspectionId=&replaces=` | raw image | `Photo` |
+| `PUT /api/items/:id/move-out` | `{ status, rating, note, skipReason, inspectionId, basedOn, seenDecision }` | `Item` |
+| `POST /api/items/:id/photos?photoId=&phase=&source=&simulated=&inspectionId=&replaces=&seenDecision=` | raw image | `Photo` |
 | `GET /api/photos/:photoId` | | JPEG |
-| `DELETE /api/photos/:photoId` | | 204 |
+| `DELETE /api/photos/:photoId?seenDecision=` | | 204 |
 | `GET /api/ai/status` | | `{ ready, model, problem }` |
-| `POST /api/items/:id/suggest` | | `Item` |
-| `POST /api/items/:id/photo-check` | | `Item` |
+| `POST /api/items/:id/suggest` | `{ revision }` | `Item` |
+| `POST /api/items/:id/photo-check` | `{ revision }` | `Item` |
 | `PUT /api/items/:id/decision` | `{ label, urgency, reason, suggestionId, photoCheckId, revision }` | `Item` |
 | `GET /api/report?draft=1` | | HTML. Without `draft`, 409 lists what is unfinished |
 | `POST /api/reset` | `{ inspectionId }` | 204 |
@@ -85,7 +85,8 @@ fixed in the code.
 If one is missing, a date is not a real calendar date, or move-out is not after move-in, the import is refused with 422
 and `{ error, missing: ("unit" | "moveInDate" | "moveOutDate" | "fictional")[] }`. The same happens when `fictional` is
 `false` but the `Read first` tab has any text, because the sample says there that it is made up, or when at least half of the sample's
-own results are in the workbook. The previous inspection is kept. No later edit
+own results are in the workbook. A tab with an Excel error, or a formula without a saved result, is refused too, because it would
+read as an empty cell. The previous inspection is kept. No later edit
 changes `fictional`.
 
 ## Rules every module keeps
@@ -99,6 +100,12 @@ changes `fictional`.
 - Every import gets a new `Inspection.id`. Saving a record, photo, item or practice data names it, and gets 409 if that inspection was replaced.
 - `basedOn` is the `moveOut.updatedAt` the screen started from. If another device changed the record since, the save gets 409.
 - `replaces` is the id of the photo on screen for that phase, or empty. If another one is there now, the upload gets 409 and nothing is lost.
+- `photoId` is a UUID the browser makes up for each photo. Sending the same one again returns the stored photo, so a repeat after a lost answer is safe.
+- `seenDecision` is the `decidedAt` of the decision on screen, or empty. A change to the record or a photo removes the decision, so it gets
+  409 when there is one the person had not seen.
+- Adding an item with the room and name of an existing one gets 409, whatever the capitals. So a repeat after a lost answer adds nothing.
+- `simulated` must be `true` or `false`. A photo without an answer is refused.
+- The final report gets 409 when something changes while it is being made.
 - Every edit to an item's move-out record or photos, and every decision, gives it a new `revision`. A decision or AI result names the revision it is about,
   and gets 409 if the item has changed, was removed, or belongs to an inspection that was replaced.
 - The audit keeps each AI result and decision with a copy of the record at that moment. For privacy, replacing or removing a photo
@@ -111,6 +118,8 @@ changes `fictional`.
   the manager looks again. Otherwise the server copies that suggestion into `decision.suggestion`.
 - The final label in the report is always `decision.label`, whether or not there was a suggestion. When there was one, the report
   also says what the AI had suggested, as history and never as the outcome.
+- Without a move-out note only the suggested label and urgency come from the AI. The app writes the sentences, because the AI could only invent them.
+- `photoId` stays used after its photo is replaced or removed, so a late repeat gets 409 instead of bringing it back.
 - The AI's own words, about labels or photos, stay on the review screen, because nothing can prove them true.
 - A decision sends the id of the photo check on screen, or null. Any id but the item's current check gets 409. A conflict from any other check reopens the item.
 - A photo conflict stays until the manager decides on it or the record or photos change. Until then another photo check gets 409.

@@ -37,10 +37,11 @@ const door = () => store.get()!.items[0]!
 const load = (input: ImportData) => store.importMoveIn(input, store.get()?.id ?? null)
 type Entry = Parameters<typeof store.recordMoveOut>[1]
 type NewPhoto = Parameters<typeof store.addPhoto>[1]
+const seen = (id: number) => store.get()!.items.find(i => i.id === id)?.decision?.decidedAt
 const record = (id: number, entry: Omit<Entry, 'inspectionId' | 'basedOn'>) =>
-  store.recordMoveOut(id, { ...entry, inspectionId: store.get()!.id, basedOn: store.get()!.items.find(i => i.id === id)?.moveOut.updatedAt ?? null })
+  store.recordMoveOut(id, { ...entry, inspectionId: store.get()!.id, basedOn: store.get()!.items.find(i => i.id === id)?.moveOut.updatedAt ?? null, seenDecision: seen(id) })
 const addPhoto = (id: number, photo: Omit<NewPhoto, 'inspectionId' | 'replaces'>, jpeg: Buffer) =>
-  store.addPhoto(id, { ...photo, inspectionId: store.get()!.id, replaces: store.get()!.items.find(i => i.id === id)?.photos.find(p => p.phase === photo.phase)?.id ?? null }, jpeg)
+  store.addPhoto(id, { ...photo, inspectionId: store.get()!.id, replaces: store.get()!.items.find(i => i.id === id)?.photos.find(p => p.phase === photo.phase)?.id ?? null, seenDecision: seen(id) }, jpeg)
 const revision = (id = 7) => store.get()!.items.find(i => i.id === id)!.revision
 const decide = (id: number, decision: Omit<Parameters<typeof store.decide>[1], 'revision'>) => store.decide(id, { ...decision, revision: revision(id) })
 const files = () => readdirSync(join(directory, 'photos'))
@@ -60,11 +61,17 @@ describe('persistence', () => {
   it('keeps everything through a restart', () => {
     const { after } = complete()
     store.addItem(store.get()!.id, { room: 'Attic', name: 'Hatch', age: null, rating: 3, note: null })
+    const photoId = '0f8fad5b-d9cb-469f-a165-70867728950e'
+    const again = () => store.addPhoto(8, { ...camera, photoId, phase: 'moveOut', inspectionId: store.get()!.id, replaces: null }, Buffer.from('x'))
+    again()
+    store.removePhoto(photoId)
+    expect(() => store.addItem(store.get()!.id, { room: 'attic ', name: 'HATCH', age: null, rating: 4, note: null })).toThrow('already has')
     const [inspection, audit] = [store.get(), store.audit()]
     store.close()
     store = openStore(directory)
     expect(store.get()).toEqual(inspection)
     expect(store.audit()).toEqual(audit)
+    expect(again).toThrow('replaced or removed since')
     expect(store.get()!.items.map(i => i.id)).toEqual([7, 2, 8])
     expect(store.readPhoto(after.id)!.toString()).toBe('after')
   })
@@ -198,7 +205,7 @@ describe('stale work', () => {
 
   it('clears the photo check when a photo is removed', () => {
     const { before } = complete()
-    store.removePhoto(before.id)
+    store.removePhoto(before.id, seen(7))
     expect(door()).toMatchObject({ suggestion, photoCheck: null, decision: null })
   })
 })
@@ -410,6 +417,21 @@ it('ties a decision only to the photo check on that item', () => {
   expect(() => decide(2, { ...damage, label: null, photoCheckId: 'check' })).toThrow('photo check changed')
   expect(reviewReasons(decide(7, damage))).toEqual(['The photos show a hole.'])
   expect(reviewReasons(decide(7, { ...damage, photoCheckId: 'check' }))).toEqual([])
+})
+
+it('gives every decision its own time, and does not announce practice data that changes nothing', () => {
+  record(7, worse)
+  vi.useFakeTimers({ now: new Date('2026-01-01') })
+  try {
+    const [one, two] = [decide(7, damage), decide(7, { ...damage, reason: 'Again' })].map(i => i.decision!.decidedAt)
+    expect(one! < two!).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+  let changes = 0
+  store.onChange(() => changes++)
+  store.fillPractice(store.get()!.id, [{ id: 7, room: 'Hall', name: 'Door', rating: 3, note: null }])
+  expect(changes).toBe(0)
 })
 
 describe('the audit', () => {

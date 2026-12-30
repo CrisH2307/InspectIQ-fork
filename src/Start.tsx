@@ -26,6 +26,7 @@ export function Start() {
       <h1 tabIndex={-1} data-focus>Load the move-in record</h1>
       <p>Choose the workbook from the move-in inspection. You then record the move-out room by room and review what changed.</p>
       <form className="stack panel" onSubmit={e => { e.preventDefault(); if (file) void open(() => importWorkbook(file, given)) }}>
+        <fieldset className="stack" disabled={busy}>
         <label>Workbook (.xlsx)
           <input type="file" required accept=".xlsx" onChange={e => { setFile(e.target.files?.[0] ?? null); setMissing([]); setGiven({}) }} />
         </label>
@@ -40,6 +41,7 @@ export function Start() {
             <option value="true">No, it is made up</option>
           </select>
         </label>}
+        </fieldset>
         {error && <Problem>{error}</Problem>}
         <div className="row">
           <button className="primary" disabled={busy || !file}>Load workbook</button>

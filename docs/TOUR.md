@@ -36,7 +36,8 @@ doors on the left are gone. It can miss changes or report ones that are not ther
 
 ![Final label: damage, soon, confirmed by the manager](tour/5-decision.png)
 
-The manager accepts the label or chooses another. Only this choice goes in the report.
+The manager accepts the label or chooses another. Only this choice is final in the report, which can also say what the AI
+had suggested.
 
 ## 6. Catch what ratings hide
 
